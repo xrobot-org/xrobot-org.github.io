@@ -87,6 +87,12 @@ typedef RBTree<uint32_t>::Node<Block>* TopicHandle;
 #pragma once
 ```
 
+- New public entry headers should compile standalone, so a `.cpp` including only that header builds under its target configuration.
+- Avoid duplicate header basenames on the same include search path. Keep existing flattened include paths during directory moves so downstream projects keep building.
+- Root `CMakeLists.txt` and build files under `src/`, `driver/`, `system/`, and `cmake/` do not use `file(GLOB)` or `file(GLOB_RECURSE)`. List compiled `.c`/`.cpp` files and `_xr_public_include_dirs` explicitly in each `CMakeLists.txt`.
+- Set per-file compile options (such as `-O3`, `-Os`, `-fno-strict-aliasing`, `-fno-lto`) in the owning `CMakeLists.txt` with `set_source_files_properties`.
+- Place internal headers in the owning module folder or a `detail/` subfolder. Internal headers included directly by public headers ship with the library, so check downstream include directories when moving them.
+
 ## Layout
 
 - Use `Allman` brace style.
@@ -176,6 +182,8 @@ operator uint64_t() const { return microsecond_; }
 int ans = pthread_create(&this->thread_handle_, &attr, ThreadBlock::Port, block);
 ```
 
+- Doxygen `INPUT` and `EXCLUDE` track public entry headers; implementation fragments included directly inside a class or namespace body (such as `src/core/print/writer/*.hpp`) belong in `EXCLUDE`, keeping `tools/check_doxygen_warnings.sh` clean.
+
 ## Macros and Exceptions
 
 - New helper constants and functions are preferably `constexpr` constants or template functions. Excerpt from `src/core/libxr_def.hpp`:
@@ -241,6 +249,16 @@ extern "C" __attribute__((weak)) void vApplicationStackOverflowHook(TaskHandle_t
   REQUIRE(false);
 }
 ```
+
+## Complexity and Structure
+
+- `switch` statements on internal state enums cover all values under `-Wswitch-enum`. External protocols and wire frames validate unknown values at entry instead of casting raw bytes directly into internal enums.
+- Short local lambdas and callback adapters remain fine. When a multi-step flow shares a buffer or state across steps, put it into a stack-local helper struct or private member functions instead of splitting updates across multiple lambdas capturing local variables.
+- When modified or new code in `src/`, `driver/`, or `system/` hits any threshold below, state the trade-off in the PR description (applies only to touched or growing code, without rewriting untouched legacy files):
+  - single-function nesting depth `> 4` (`else if` counts at the same depth) or cognitive complexity `> 25` (`clang-tidy` `readability-function-cognitive-complexity` with `IgnoreMacros: true`)
+  - one `.hpp` over `400` non-blank, non-comment code lines, or inline bodies in one non-template `.hpp` totaling over `60` lines
+  - one `.cpp` over `1000` non-blank, non-comment code lines
+  - more than `4` mutable state `bool` or `enum` members in one class (note which members interact and which are independent)
 
 ## Test Code
 

@@ -59,6 +59,15 @@ LibXR:
 - Git repositories in tests are created by the tests themselves with a fixed author and commit configuration (XRobot's `fixtures.run_git`).
 - Python tests that need a C++ compiler select it through the `CXX` environment variable and are skipped without one; CI runs them on Linux with both g++ and clang++.
 - Compilation checks of the same kind are combined into one compilation where possible.
+- AddressSanitizer (ASan) and ThreadSanitizer (TSan) run in separate builds.
+- New public entry headers compile standalone under their target configurations. Changes touching `#if` platform branches compile with those branches enabled. Build-script changes verify affected library target types and compile options.
+
+## Targeted Verification
+
+- Adding or substantially changing a cross-context concurrency algorithm requires a bounded exhaustive check or model check (GenMC, TLC, SPIN, CBMC, or a narrowed-bit-width script by property), documenting code-to-model mapping, bounds, and an intentionally broken negative control; confirmed counterexamples become `test/automatic/` tests. Callers of existing primitives reuse the primitive's existing tests.
+- Changes to state machines with timeout, cancellation, reentry, or recovery branches (such as USB endpoints or async ports) document the affected transitions and add `ctest` cases injecting close or reconfigure events mid-operation, using an independent reference model when needed.
+- Changes to strong IRQ handlers, `--wrap` hooks, or `-fno-lto` shims inspect final ELF and `.map` files to verify object linkage, interrupt vector resolution, and runtime helper resolution (comparing LTO and non-LTO builds where both exist).
+- Changes adding globals, file-scope statics, or `inline` variables check `.init_array`, local-static init, and `atexit` registrations. Template splits or hot-path changes aimed at Flash size compare linked `.text`, `.rodata`, `.data` (Flash and RAM), and `.bss` on the same toolchain and flags, inspecting call-site disassembly when virtual dispatch or inlining bounds change.
 
 ## Ablation
 

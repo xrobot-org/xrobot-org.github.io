@@ -87,6 +87,12 @@ typedef RBTree<uint32_t>::Node<Block>* TopicHandle;
 #pragma once
 ```
 
+- 新增公共入口头文件应能单独编译，只包含该头文件的 `.cpp` 能在对应目标配置下通过编译。
+- 同一 include 搜索路径下不放重名头文件。调整目录结构时保留原有的扁平 include 路径，避免破坏下游工程。
+- 根目录 `CMakeLists.txt` 与 `src/`、`driver/`、`system/`、`cmake/` 不使用 `file(GLOB)` 和 `file(GLOB_RECURSE)`，参与编译的 `.c`/`.cpp` 文件和 `_xr_public_include_dirs` 在对应 `CMakeLists.txt` 中直接列出。
+- 单文件的编译选项（如 `-O3`、`-Os`、`-fno-strict-aliasing`、`-fno-lto`）在所属 `CMakeLists.txt` 中用 `set_source_files_properties` 就地设置。
+- 内部头文件放在所属模块目录或 `detail/` 子目录。被公共头文件直接包含的内部头文件会随库分发，调整路径时同步核对下游的 include 目录。
+
 ## 版式
 
 - 使用 `Allman` 大括号风格。
@@ -176,6 +182,8 @@ operator uint64_t() const { return microsecond_; }
 int ans = pthread_create(&this->thread_handle_, &attr, ThreadBlock::Port, block);
 ```
 
+- `Doxyfile` 的 `INPUT` 与 `EXCLUDE` 追踪公开入口头文件；直接 `#include` 进类体或命名空间里的实现片段（如 `src/core/print/writer/*.hpp`）列入 `EXCLUDE`，保持 `tools/check_doxygen_warnings.sh` 零告警。
+
 ## 宏与例外
 
 - 新增的辅助常量和函数优先写成 `constexpr` 常量或模板函数。以下节选自 `src/core/libxr_def.hpp`：
@@ -241,6 +249,16 @@ extern "C" __attribute__((weak)) void vApplicationStackOverflowHook(TaskHandle_t
   REQUIRE(false);
 }
 ```
+
+## 复杂度与结构
+
+- 内部状态枚举的 `switch` 在 `-Wswitch-enum` 下覆盖全部枚举值。外部协议和报文在入口处检查未知值，不直接强转为内部枚举。
+- 简单的局部 lambda 和回调适配器可以继续用。多步流程共享同一个缓冲区或状态时，整理成栈上辅助结构体或私有成员函数，不要写成多个互相捕获局部变量的 lambda。
+- 修改 `src/`、`driver/`、`system/` 中的生产代码触及以下阈值时，在 PR 说明里写出取舍（只针对改动触及或继续变大的部分，不在无关修复里翻写旧文件）：
+  - 单函数控制流嵌套深度 `> 4`（`else if` 算同一层），或认知复杂度 `> 25`（`clang-tidy` 的 `readability-function-cognitive-complexity`，开启 `IgnoreMacros: true`）
+  - 单个 `.hpp` 去掉空行和注释后超过 `400` 行，或单个非模板 `.hpp` 里的内联实现合计超过 `60` 行
+  - 单个 `.cpp` 去掉空行和注释后超过 `1000` 行
+  - 单个类中表示可变状态的 `bool` 和 `enum` 成员合计超过 `4` 个（写明各成员之间如何关联，哪些各自独立）
 
 ## 测试代码
 
