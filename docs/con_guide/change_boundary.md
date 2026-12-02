@@ -22,7 +22,15 @@ sidebar_position: 4
 - 与当前问题无关的性能优化
 - 把历史代码整体翻写成另一套结构
 
-驱动与并发相关改动必须尤其谨慎，包括中断路径、DMA 路径、`ReadPort / WritePort / Operation`、`Topic / LinuxSharedTopic`、`Semaphore / Thread / ASync`。对这类改动，说明里至少要写清楚改了哪条路径、改变了什么语义，以及如何验证没有引入回归。
+驱动与并发相关改动必须尤其谨慎，包括中断路径、DMA 路径、`ReadPort / WritePort / Operation`、`Topic / LinuxSharedTopic`、`Semaphore / Thread / ASync`。对这类改动，说明里至少要写清楚改了哪条路径、改变了什么语义，以及如何验证没有引入回归：
+
+- 借出缓冲区或槽位的接口，按每种返回码写明内存归属、失败后的状态、是否会同步回调以及重入限制。
+- 例如 `Endpoint::Submit`（`src/driver/usb/core/ep.hpp` 与 `ep_slots.cpp`）：若槽位已在 `Close` 时作废，先回收再返回 `ABORTED`；若有效但超长，返回 `SIZE_ERR` 并由调用方继续持有。如果把长度检查挪到作废检查之前，已作废又超长的槽位就会误返回 `SIZE_ERR` 且没有回收。
+- 放入异步任务或中断的回调和 lambda，逐一确认捕获的 `this`、指针、引用以及 `RawData` / `std::span` 在触发时仍然有效。
+- 并发容器要在注释里写明顺序保证、`FULL` / `EMPTY` 条件、何时对其他上下文可见，以及递增序号回绕时的安全范围。
+- 改变结构体或类布局的条件编译宏，在所有包含该头文件的编译单元中保持一致。启用硬件特性时直接依赖对应外设的 SDK 定义，让不支持的芯片在编译期报错。
+- DMA 驱动写明可用内存域、CPU 与 DMA 如何交接、回调在哪个上下文执行，以及停止传输后如何排空旧中断。由软件维护 Cache 的 DMA 缓冲区按 Cache line 对齐并独占整条 Cache line，实际发送长度仍按协议字节数计算。
+- 修改公共头文件、函数签名、结构体布局或枚举值前，编译链接代表性的 BSP 与 CodeGenerator 生成代码，涉及预编译二进制时同时核对 ABI。
 
 性能类改动不要只给“感觉更快”的结论。至少说明测的是哪条路径、对比的是哪一版行为、是否有功能或稳定性权衡。
 
