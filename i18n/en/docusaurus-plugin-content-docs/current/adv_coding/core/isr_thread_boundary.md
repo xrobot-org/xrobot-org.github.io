@@ -6,89 +6,48 @@ sidebar_position: 2
 
 # ISR, Callback, and Thread Boundaries
 
-For the basic background, see [Design Concepts](/docs/concept),
-[ASync](/docs/basic_coding/system/async), and
-[Semaphore](/docs/basic_coding/system/semaphore). This page describes how work is divided between
-ISRs, callbacks, and threads.
+For background, see [Design Concepts](/docs/concept), [Thread](/docs/basic_coding/system/thread), and [Semaphore](/docs/basic_coding/system/semaphore). This page explains the split between ISRs, callbacks, and threads.
 
-## Concurrency on a single-core MCU
+## Concurrency Sources on Single-Core MCUs
 
-A single-core MCU has concurrency too: tasks are interrupted by the scheduler, ISRs preempt threads,
-and DMA and peripherals advance at their own pace. `LibXR` is concerned with how data and state are
-handed over between ISRs, callbacks and threads. Once a high-frequency path mixes in waiting, long
-critical sections or a dependence on scheduling order, the usual results are latency jitter, state
-mismatches, and interference between timeouts, resets and late completions.
+Single-core MCUs still have concurrency: the scheduler preempts tasks, ISRs preempt threads, and DMA and peripherals advance on their own schedules. LibXR focuses on how data and state cross between ISRs, callbacks, and threads. Mixing waits, long critical sections, or scheduling-order assumptions into hot paths causes latency jitter, state skew, and interference between timeouts, resets, and late completions.
 
 ```mermaid
 flowchart LR
-  ISR["Hard ISR / DMA IRQ"] -->|"hardware handoff & post"| CB["FromCallback(..., in_isr)"]
-  CB -->|"disallowed when in_isr = true"| NO["No Mutex / No BLOCK Wait"]
-  CB -->|"Lock-free / PostFromCallback / ASync"| TH["Worker Thread"]
-  TH -->|"Mutex / Semaphore / BLOCK"| PROC["Protocol Parse & Business Logic"]
+  ISR["Hardware ISR / DMA IRQ"] -->|"Handoff & post"| CB["FromCallback(..., in_isr)"]
+  CB -->|"in_isr = true forbids"| NO["Mutex and BLOCK waits"]
+  CB -->|"Lock-free primitives / PostFromCallback"| TH["Worker Thread"]
+  TH -->|"Mutex / Semaphore / BLOCK"| PROC["Protocol parsing & logic"]
 ```
 
-## What an ISR is responsible for
+## Responsibilities of an ISR
 
-The default division is that the ISR hands over and advances, and the thread does the follow-up
-work. Handing over means switching buffers, updating counters and timestamps, re-arming endpoints,
-continuing DMA, pushing data into a software queue, and waking a waiter or worker. These actions have
-clear boundaries and an estimable duration, and they are done in the ISR or a callback. What stays out
-of the ISR is blocking waits, complex protocol parsing, resource allocation, and any logic that can
-only finish correctly if threads wake up in a particular order.
+By default, ISRs handle handoff and progress while threads handle follow-up logic. Handoff covers buffer swaps, counters and timestamps, endpoint re-arming, DMA chaining, pushing bytes into software queues, and waking waiters or worker threads. These actions have clear bounds and predictable cost. Blocking waits, complex protocol parsing, allocation, and cleanup that depends on thread wake order belong in threads.
 
-## Why `mutex` is not the default
+## Why `mutex` Is Avoided Between ISRs and Tasks
 
-LibXR does not use a `mutex` by default for exchange between an ISR and a task: an ISR must not
-block, most RTOSes do not allow taking a `mutex` in an ISR, and wrapping it in a critical section
-makes interrupt-off time hard to bound. Tasks use a `mutex` or bounded critical sections among
-themselves; between an ISR and a task, `FromISR` primitives, an SPSC ring, a mailbox, or a sequence
-counter come first. Heavier CAS/lock-free structures are used only when measurement shows a
-benefit.
+LibXR avoids `mutex` between ISRs and tasks because ISRs cannot block, most RTOSes disallow acquiring a `mutex` from an ISR, and wrapping everything in critical sections obscures interrupt-off duration. Tasks synchronize with `mutex` or bounded critical sections. ISRs and tasks communicate through `FromISR` primitives, SPSC ring buffers, mailboxes, or sequence numbers; heavier CAS or lock-free structures are introduced only when measurements justify them.
 
-## The role of atomics
+## Role of Atomics
 
-`CAS` and atomic operations are needed on a single-core MCU as well. They resolve read-modify-write
-races when an ISR preempts a thread, ownership-state claims, and the handover of lightweight states
-such as `busy/pending/detached`. On a single-core system, races happen between context switches.
+`CAS` and atomics are still needed on single-core MCUs to handle read-modify-write races when an ISR preempts a thread, ownership claims, and lightweight transitions such as `busy/pending/detached`. On a single core, races happen across context switches.
 
-## `FromCallback` and ISR
+## `FromCallback` vs ISR
 
-Callback context and ISR context are two different cases. The `FromCallback` interfaces mean that
-the call site needs semantics usable from a callback, and whether it runs in a hard interrupt is given
-by the `in_isr` argument, as in `ASSERT_FROM_CALLBACK(...)`, `PostFromCallback(in_isr)` and
-`ActiveFromCallback(..., in_isr)`. Keeping the two apart means that paths that only need callback
-safety do not carry ISR restrictions, and actions that can only be done in an ISR are not moved into
-ordinary callbacks.
+Callback context and ISR context are distinct. `FromCallback` interfaces indicate callback-safe semantics, while `in_isr` specifies whether execution is inside a hardware interrupt—for example `ASSERT_FROM_CALLBACK(...)`, `PostFromCallback(in_isr)`, and `ActiveFromCallback(..., in_isr)`. Keeping them separate avoids imposing ISR restrictions on non-ISR callbacks and prevents ISR-only actions from running in ordinary callbacks.
 
-## Why `BLOCK` cannot be used in an ISR
+## Why `BLOCK` Cannot Run in an ISR
 
-Using `BLOCK` inside an ISR is an error. `BLOCK` always ends in a wait path such as
-`sem->Wait(...)`, and waiting in an ISR breaks the boundary above, so an ISR only submits, switches
-state and posts, and waiting for a result happens only in thread context.
-`Operation::UpdateStatus()` uses `PostFromCallback(in_isr)` so that the completion notification can be
-sent from an ISR; this concerns only the notifying side, and the `BLOCK` wait still happens only in a
-thread.
+Using `BLOCK` in an ISR leads into waiting paths such as `sem->Wait(...)`, breaking the boundary above. ISRs only post, switch state, and signal; waiting runs in thread context. Synchronization wrappers such as `MakeSync` (`SyncCore` / `SyncOrderedCore`) call `PostFromCallback(in_isr)` from completion callbacks while keeping the wait in thread context.
 
-## Paths that need only the latest value
+## Latest-Value Paths
 
-Control and state-estimation paths usually need only the latest value and do not need to keep every
-old sample; `latest + seq` or a single-slot mailbox suits them. Deep queues suit cases where every
-sample must be kept and delayed consumption is acceptable; on a path that needs only the latest value,
-a deep queue feeds outdated but still valid data into the following computation. Such paths should
-state their contract explicitly, for example "data older than two control periods must not be used",
-"`drop_oldest` is allowed", "overflow / drop counters must be exposed".
+Control and state-estimation paths usually care only about the latest sample and fit `latest + seq` or a single-slot mailbox. Deep queues suit paths that keep every sample and tolerate latency; on a latest-value path they feed stale data into computation. Document the rules explicitly—maximum sample age, whether `drop_oldest` is allowed, and overflow/drop counters.
 
-## Where `ASync` fits
+## Worker Threads and `SerializedService`
 
-`ASync` is the common submission interface in this division: a callback or ISR performs only the
-short handoff and passes the remaining work to `ASync` with `AssignJobFromCallback(job, in_isr)`. On
-systems with threads a worker thread runs the job; on systems without threads
-(`LIBXR_NOT_SUPPORT_MUTI_THREAD`) a software Timer runs it in normal context, and a long job delays
-other callbacks on the same Timer.
+After short handoff in an ISR or callback, follow-up work typically takes one of two paths: when blocking waits or longer processing are needed, `Semaphore::PostFromCallback(in_isr)` wakes a dedicated `Thread` to drain a queue or mailbox; when a state machine only needs non-reentrant advancement (such as UART TX/RX progress), [`SerializedService`](/docs/basic_coding/utils/serialized-service) coalesces concurrent triggers and lets the winner drain them.
 
-## Choosing where work runs
+## Selection Rule
 
-Three questions decide where a piece of work belongs, in this order: whether it is part of the
-hardware handoff; whether its execution time is short and bounded; and whether it needs to wait,
-allocate resources or depend on scheduling order. If the first two hold and the third does not, it
-goes into the ISR or a callback; otherwise it runs in a thread.
+Decide where work runs with three questions: is it part of hardware handoff, is its runtime short and bounded, and does it need waiting, allocation, or scheduling-order guarantees? If the first two hold and the third does not, place it in the ISR or callback; otherwise run it in a thread.

@@ -1,6 +1,6 @@
 /* TopicFanout: one publish and where it goes. Two views on one canvas:
    - in-process Topic: the publish walks the subscriber list; the sync subscriber gets a copy only while it waits in Wait(),
-     the async one only after StartWaiting(), the queued one gets a copy into its SPSCQueue (or loses it when full), the
+     the async one only after StartWaiting(), a queuing callback pushes a copy into its SPSCQueue (or drops it when full), and an in-place
      callback runs on the publisher's own object;
    - LinuxSharedTopic: the publisher writes into a shared-memory slot, each subscriber gets a 16 B descriptor with the slot
      number and reads the same memory; the slot goes back to the free queue when the last one releases it.
@@ -33,9 +33,9 @@ function buildTexts() {
       callback: translate({ id: 'showcase.topic.lane.callback', message: '回调' }),
       sync: translate({ id: 'showcase.topic.lane.sync', message: '同步订阅' }),
       async: translate({ id: 'showcase.topic.lane.async', message: '异步订阅' }),
-      queue: translate({ id: 'showcase.topic.lane.queue', message: '队列订阅' }),
+      queue: translate({ id: 'showcase.topic.lane.queue', message: '回调入队' }),
     },
-    api: { callback: 'Callback', sync: 'SyncSubscriber', async: 'ASyncSubscriber', queue: 'QueuedSubscriber' },
+    api: { callback: 'Callback', sync: 'SyncSubscriber', async: 'ASyncSubscriber', queue: 'Callback + SPSCQueue' },
     syncWait: translate({ id: 'showcase.topic.sync.wait', message: '在 Wait() 中等待下一条' }),
     syncClaimed: translate({ id: 'showcase.topic.sync.claimed', message: '已被本次发布占用，正在唤醒' }),
     syncWork: translate({ id: 'showcase.topic.sync.work', message: '处理收到的数据，未在等待' }),
@@ -78,7 +78,7 @@ function buildTexts() {
     keySharedNone: translate({ id: 'showcase.topic.key.sharedNone', message: '每个订阅者收到一个 {d} 描述符' }),
     captionTopic: translate({
       id: 'showcase.topic.caption.topic',
-      message: '一次发布沿订阅者链表依次分发：同步订阅者在等待时被唤醒并得到一份，异步订阅者登记后得到一份，队列订阅者的一份进入队列，回调直接读发布者的数据。',
+      message: '一次发布沿订阅者链表依次分发：同步订阅者在等待时被唤醒并得到一份，异步订阅者登记后得到一份，入队回调将一份推入 SPSCQueue，原地回调直接读发布者的数据。',
     }),
     captionShared: translate({
       id: 'showcase.topic.caption.shared',

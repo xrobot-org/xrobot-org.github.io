@@ -119,6 +119,22 @@ The generated header follows LibXR's `.clang-format` (Google based, column limit
 - The `// xrobot:` lines at the end of the file record the configuration, every input generation read (lock, entry source, Module headers) and a digest of their content. LibXR's CMake matches them by line wherever they are, and the digest depends only on the inputs, not on the text of the header. The `depends` lines of the Module headers are sorted by comparing the characters of their relative paths (uppercase before lowercase), so the order does not depend on the platform; with byte-identical inputs, Windows and Linux generate the same header and digest.
 - An unchanged result is not rewritten. Do not edit or commit the file.
 
+### Stoppable Mode (`settings.stoppable: true`)
+
+When `settings.stoppable: true` is set in a configuration, `XRobotMain` supports graceful shutdown and destroys Module instances in reverse construction order:
+
+- The entry source calls `XROBOT_MAIN(running)`, where `running` is a mutable `std::atomic<bool>` (`XRobotMain` takes `std::atomic<bool>&`). The generator statically checks the argument count of `XROBOT_MAIN` calls in the entry source: `stoppable: false` requires 0 arguments, and `stoppable: true` requires 1 argument (with `#if` conditional branches, at least one matching branch is accepted).
+- `XRobotMain` omits `[[noreturn]]` and includes `<atomic>`, `<cstdint>` (when there are instances or `monitor_sleep_ms > 20`), and `<new>` (when there are instances) as needed.
+- Each instance is placed in `alignas(T) static uint8_t xr_storage_<id>[sizeof(T)];` via placement `::new` and bound with `auto& <id> = *std::launder(reinterpret_cast<T*>(xr_storage_<id>));`. After the loop exits, instances are destroyed in reverse construction order via `std::destroy_at(std::addressof(<id>));`.
+- Parameter temporaries (`const <Type> xr_<id>_<param>`) use automatic storage duration, so re-entering `XRobotMain` re-evaluates them.
+- The monitor loop runs while `running.load(std::memory_order_acquire)` holds. When `monitor_sleep_ms > 20`, sleep is sliced into chunks of at most 20 ms (rechecking `running` between chunks) so exit stays responsive; when `<= 20` ms, it sleeps directly after checking `running`.
+
+```cpp
+// Entry source example (settings.stoppable: true)
+std::atomic<bool> running{true};
+XROBOT_MAIN(running);
+```
+
 ---
 
 ## Build Check

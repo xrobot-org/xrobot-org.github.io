@@ -75,7 +75,7 @@ typedef RBTree<uint32_t>::Node<Block>* TopicHandle;
 - clang-format groups and sorts includes (`IncludeBlocks: Regroup`); within a group they are in alphabetical order.
 
 ```cpp
-#include "async.hpp"
+#include "crc.hpp"
 #include "database.hpp"
 #include "double_buffer.hpp"
 #include "event.hpp"

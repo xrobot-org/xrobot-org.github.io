@@ -182,7 +182,7 @@ module.exports = {
           items: [
             {
               label: '邮箱',
-              href: 'mailto:Cong.Liu_Xiao@outlook.com',
+              href: 'mailto:contact@xrobot.work',
             },
               {
                 label: 'QQ群',

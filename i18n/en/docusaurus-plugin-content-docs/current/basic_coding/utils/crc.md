@@ -19,7 +19,7 @@ packet[4] = LibXR::CRC8::Calculate(packet, 4);
 bool valid = LibXR::CRC8::Verify(packet, sizeof(packet));
 ```
 
-The lookup tables are built at compile time and kept in read-only data. They need no initialization before use, and several threads or interrupts may make the first call at the same time. Each class exposes its table as `tab_`, a `std::array<uintN_t, 256>`.
+The lookup tables are built at compile time and kept in read-only data. They need no initialization before use, and several threads or interrupts may make the first call at the same time. Each class exposes its table as `TABLE`, a `static constexpr std::array<uintN_t, 256>`.
 
 ## Parameters
 

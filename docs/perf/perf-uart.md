@@ -34,7 +34,7 @@ sidebar_position: 1
     write_buffer[i] = i;
   }
 
-  STDIO::write_ = uart_cdc.write_port_;
+  STDIO::write_ = uart_cdc.Write.Port();
 
   void (*fun)(void *) = [](void *) {
     LibXR::STDIO::Printf<"read count: %u, write count: %u, error count: %u\r\n">(
@@ -51,21 +51,20 @@ sidebar_position: 1
   LibXR::Timer::Start(print_task);
 
   void (*thread_read)(LibXR::UART *) = [](LibXR::UART *uart) {
-    LibXR::Semaphore sem(0);
-    LibXR::ReadOperation op(sem);
+    auto read_sync = LibXR::MakeSync(uart->Read);
     while (true) {
-      uart->Read(read_buffer, op);
-      if (LibXR::CRC8::Verify(read_buffer, sizeof(read_buffer))) {
-        count_read++;
-      } else {
-        count_error++;
+      if (read_sync(read_buffer) == LibXR::ErrorCode::OK) {
+        if (LibXR::CRC8::Verify(read_buffer, sizeof(read_buffer))) {
+          count_read++;
+        } else {
+          count_error++;
+        }
       }
     }
   };
 
   void (*thread_write)(LibXR::UART *) = [](LibXR::UART *uart) {
-    LibXR::Semaphore sem(0);
-    LibXR::WriteOperation op(sem);
+    auto write_sync = LibXR::MakeSync(uart->Write);
 
     uart->SetConfig({BAUDRATE, LibXR::UART::Parity::NO_PARITY, 8, 1});
 
@@ -74,8 +73,9 @@ sidebar_position: 1
       write_buffer[sizeof(write_buffer) - 1] = LibXR::CRC8::Calculate(
           write_buffer, sizeof(write_buffer) - sizeof(uint8_t));
 
-      uart->Write(write_buffer, op);
-      count_write++;
+      if (write_sync(write_buffer) == LibXR::ErrorCode::OK) {
+        count_write++;
+      }
     }
   };
 

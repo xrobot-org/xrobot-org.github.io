@@ -14,16 +14,14 @@ sidebar_position: 2
 
 ```text
 $ xrobot --version
-xrobot 1.0.1
+xrobot 1.0.2
 $ libxr --version
-libxr 6.0.1
+libxr 6.0.2
 ```
-
-BSP 使用的 xrobot 版本记录在 `Modules/modules.yaml` 的 `xrobot:` 字段中，使用 CodeGenerator 的 STM32 工程另在 `User/libxr_config.yaml` 的 `generator:` 字段中记录 libxr 的版本，安装的版本应与之一致。
 
 ## 从已有的 BSP 开始
 
-以 STM32F103RC 的 BSP [bsp_stm32f103](https://github.com/xrobot-org/bsp_stm32f103) 为例。克隆时带上子模块 LibXR，再由 `xrobot setup` 拉取 `xrobot.lock` 中锁定的模块，最后用 BSP 自带的 CMake 预设构建：
+以 STM32F103RC 的 BSP [bsp_stm32f103](https://github.com/xrobot-org/bsp_stm32f103) 为例。BSP 使用的工具版本分别写在 `Modules/modules.yaml` 的 `xrobot:` 字段和 `User/libxr_config.yaml` 的 `generator:` 字段中，本地版本与之一致时直接运行 `xrobot setup` 拉取模块并按 CMake 预设构建（若该 BSP 仍固定在旧版本，例如 `1.0.1` / `6.0.1`，先安装对应版本）：
 
 ```bash
 git clone --recursive https://github.com/xrobot-org/bsp_stm32f103.git

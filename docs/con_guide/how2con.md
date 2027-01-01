@@ -84,6 +84,7 @@ CI 在 Linux 上以 Debug 和 Release 配置构建并运行自动测试，再检
 cmake -S . -B build -DLIBXR_TEST_BUILD=ON -DLIBXR_DEV_ASSERT_BUILD=ON -DCMAKE_BUILD_TYPE=Debug
 cmake --build build --parallel 8
 ctest --test-dir build --output-on-failure --no-tests=error
+python3 tools/check_architecture.py
 tools/format_cpp_files.sh --check
 tools/format_cmake_files.sh --check
 ```
@@ -144,7 +145,7 @@ npm test
 
 ### BSP
 
-STM32 BSP 的 CI 调用共享工作流 `bsp-stm32-ci.yml`：重新生成 `User/app_main.cpp` 等文件并与提交的版本比较，检查文本文件以 LF 存储，运行 `xrobot format --check` 和 `xrobot setup --frozen`，再构建每份配置，见 [CI 与固件发布](../proj_man/ci.md#bsp-ci)。其他 BSP 运行各自仓库 `.github/workflows/` 中的工作流。STM32 BSP 提交前运行：
+STM32、MSPM0 和 HPM BSP 的 CI 分别调用 `bsp-stm32-ci.yml`、`bsp-mspm0-ci.yml` 和 `bsp-hpm-ci.yml`（内部调用共享的 `bsp-ci.yml`）：重新生成 `User/app_main.cpp` 等文件并与提交的版本比较，检查文本文件以 LF 存储，运行 `xrobot format --check` 和 `xrobot setup --frozen`，再构建每份配置，见 [CI 与固件发布](../proj_man/ci.md#bsp-ci)。其他 BSP 运行各自仓库 `.github/workflows/` 中的工作流。提交前运行：
 
 ```bash
 xrobot format --check

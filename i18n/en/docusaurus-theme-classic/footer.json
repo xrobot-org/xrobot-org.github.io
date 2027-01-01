@@ -61,7 +61,7 @@
   },
   "link.item.label.邮箱": {
     "message": "Email",
-    "description": "The label of footer link with label=邮箱 linking to mailto:Cong.Liu_Xiao@outlook.com"
+    "description": "The label of footer link with label=邮箱 linking to mailto:contact@xrobot.work"
   },
   "link.item.label.XRobot": {
     "message": "XRobot",

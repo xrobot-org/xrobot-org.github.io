@@ -1,4 +1,6 @@
-## 本任务要做什么
+> **版本说明**：`LibXR::ASync`（`async.hpp`）已在 LibXR v2.0.2 中移除。当前版本将耗时操作从中断或回调移交到后台时，使用 `Semaphore::PostFromCallback(in_isr)` 唤醒工作线程（或使用 `SerializedService` 合并无阻塞状态机），详见 [ISR、回调与线程边界](https://xrobot.work/docs/adv_coding/core/adv-coding-core-isr-thread-boundary)。以下内容供维护旧工程时对照。
+
+## 本任务要做什么（旧版 v2.0.1 对照）
 1. 认识 `LibXR::ASync`：它提供一层统一的异步任务接口，用来把「比较耗时」的操作从当前上下文移开。
 2. 写出并跑起来第一个异步任务：在主循环 / ISR 里提交 Job；在线程可用的环境里由后台工作上下文执行，主线程只轮询状态。
 3. 学会区分：什么时候该用 `ASync`，什么时候直接写线程 / Timer / 普通回调就够了。
@@ -18,20 +20,11 @@
 
 ---
 
-## 名词小抄
-- **ASync 实例**：`LibXR::ASync` 的一个对象，负责管理一个异步执行上下文。
-- **Job**：`using Job = LibXR::Callback<ASync*>;`，本质是一个带 `ASync*` 参数的回调。
-  - 回调函数签名：`void(bool in_isr, BoundArgType ctx, LibXR::ASync* self)`。
-  - 通过 `LibXR::ASync::Job::Create(fun, bound_arg)` 创建。
-- **Status**：`GetStatus()` 返回：
-  - `READY`：当前没有 Job 在执行；
-  - `BUSY`：工作线程正在执行一个 Job；
-  - `DONE`：上一个 Job 已经执行完成，本次读取会看到 `DONE`，并自动复位为 `READY`。
-- **设计说明**：
-  - 在 LibXR 的设计理念里，“普通 Callback”默认是 **短平快、不阻塞** 的；
-  - 这里虽然复用了 `Callback` 的实现，但给它起了一个新名字 **Job**，明确告诉你：
-    - Job 是拿来承接“比普通 Callback 更重一些”的工作（如 FFT / 解压 / 校验）的；
-    - 但依然不建议在里面写无限阻塞或超长耗时逻辑，否则整个 ASync 会被这个 Job 拖住。
+## 基本概念
+- `ASync` 实例：`LibXR::ASync` 对象，管理一个独立的后台工作上下文。
+- `Job`：`using Job = LibXR::Callback<ASync*>;`，回调函数签名为 `void(bool in_isr, BoundArgType ctx, LibXR::ASync* self)`，通过 `LibXR::ASync::Job::Create(fun, bound_arg)` 创建。
+- `GetStatus()` 返回值：`READY` 表示空闲；`BUSY` 表示工作线程正在执行 Job；`DONE` 表示上一个 Job 已完成，读取一次后自动复位为 `READY`。
+- 普通 `Callback` 用于短小、不阻塞的通知，而 `Job` 用于承接耗时数毫秒到数十毫秒的计算（如 FFT、解压、校验）；仍应避免死循环或长时间阻塞，以免占满该 `ASync` 实例。
 
 ---
 
@@ -155,7 +148,7 @@ int main()
 1. **一个 ASync 实例一次只跑一个 Job**  
    - 如果在 Job 正在执行时再次调用 `AssignJob()`：
      - 会返回 `ErrorCode::BUSY`，说明当前 worker 忙；
-     - 你需要自己决定：丢弃、稍后重试、还是忽略这次事件。
+     - 调用方需自行决定丢弃、稍后重试或忽略本次事件。
 
 2. **Job 中可以稍微耗时，但不要“作死”**  
    - Job 适合承接 FFT、压缩、校验等会消耗几毫秒到几十毫秒的工作；
@@ -198,7 +191,7 @@ int main()
    - 怎样处理 `AssignJob()` 返回 `ErrorCode::BUSY` 的情况（丢弃 / 重试 / 合并）。
 
 ## 相关文档
-- [ASync（异步任务）文档](https://xrobot.work/docs/basic_coding/system/async)
+- [ISR、回调与线程边界](https://xrobot.work/docs/adv_coding/core/adv-coding-core-isr-thread-boundary)
 - [Callback（通用回调）文档](https://xrobot.work/docs/basic_coding/core/core-callback)
 - [Semaphore（信号量）文档](https://xrobot.work/docs/basic_coding/system/semaphore)
 - [Thread（线程）文档](https://xrobot.work/docs/basic_coding/system/thread)

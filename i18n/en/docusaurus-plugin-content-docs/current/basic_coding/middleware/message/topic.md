@@ -6,12 +6,24 @@ sidebar_position: 1
 
 # Topic Basics, Subscription Models, and Dispatch Semantics
 
-`Topic` is the core object of the LibXR message system. It represents one **in-process, exact-typed** publish-subscribe channel:
+`Topic` is the core object of the LibXR message system. It represents one **in-process, strongly typed** publish-subscribe channel:
 
 - each publish is dispatched synchronously to registered subscribers;
-- it supports synchronous, asynchronous, queued, and callback consumption styles;
+- it supports synchronous, asynchronous, and callback consumption styles;
 - it does not keep the latest message;
-- the runtime contract is defined by `payload_type_id + payload_size + payload_alignment`.
+- the type contract is defined by `payload_type_id`, `payload_size`, and `payload_alignment`;
+- `Topic` and `Topic::Domain` identify names solely by 32-bit CRC32 without storing or comparing strings; avoid CRC32 collisions within a domain and across domains (collisions are treated as the same object and trigger a fatal error in all builds if the type, size, alignment, or multi-publisher setting differs).
+
+## Naming Domain `Topic::Domain`
+
+`Topic::Domain` groups topics under a naming scope. The global domain registry is allocate-only and does not depend on OS mutexes:
+
+- it can be used during static construction, ThreadX `tx_application_define`, and after the scheduler starts;
+- do not create the same unregistered domain name concurrently from multiple threads (triggers `REQUIRE(false)`).
+
+```cpp
+LibXR::Topic::Domain domain("sensor");
+```
 
 ## Creating a Topic
 
@@ -39,10 +51,12 @@ static Topic CreateTopic(const char* name,
 
 A topic name is created on the first call; later calls return the same topic:
 
-- `multi_publisher` is fixed by the first creation;
-- getting it again with a different type, size, or alignment, or requesting `multi_publisher` on an existing single-publisher topic, stops at `REQUIRE` (also in Release builds).
+- `multi_publisher` is fixed by the first creation; topics are allocate-only;
+- do not create the same unregistered topic name concurrently from multiple threads (triggers `REQUIRE(false)`);
+- getting it again with a different type, size, or alignment, or requesting `multi_publisher` on an existing single-publisher topic, raises a fatal error in all builds (including Release builds);
+- on ThreadX, `multi_publisher = true` requires `tx_application_define` or post-scheduler context.
 
-There is also a lower-level constructor using the explicit runtime type contract:
+There is also a lower-level constructor using the explicit type, size, and alignment:
 
 ```cpp
 Topic(const char* name,
@@ -53,7 +67,7 @@ Topic(const char* name,
       bool multi_publisher = false);
 ```
 
-Most business code should prefer `CreateTopic<T>()` rather than manually passing type metadata.
+Most callers should use `CreateTopic<T>()` rather than passing type, size, and alignment manually.
 
 ## Publish Semantics
 
@@ -79,8 +93,8 @@ topic.PublishFromCallback(temp, LibXR::MicrosecondTimestamp(2000), true);
 
 Constraints:
 
-- the published type must match the topic's exact runtime contract;
-- `Publish()` / `PublishFromCallback()` take a non-const lvalue; the payload type satisfies `TopicPayload`: a non-reference, non-cv object type that is default-constructible, copy-assignable, and trivially destructible;
+- the published type must match the topic's type, size, and alignment;
+- `Publish()` / `PublishFromCallback()` take a non-const lvalue; the payload type satisfies `TopicPayload`: a non-reference, non-cv, non-polymorphic object type that is default-constructible, copy-assignable, and trivially destructible;
 - a topic with `multi_publisher = false` (the default) has a single publisher; concurrent publishing is a usage error, detected through an atomic state and asserted in Debug builds;
 - a topic with `multi_publisher = true` serializes publishers from several threads with a `Mutex` and is published with `Publish()` only; `PublishFromCallback()` on it asserts in Debug builds;
 - a topic that is published from callbacks or interrupts keeps a single publisher;
@@ -108,7 +122,7 @@ Key points:
 - only one waiter is allowed at a time;
 - `GetTimestamp()` returns the timestamp of the latest received publish;
 - only publishes made while `Wait()` is pending are received; other publishes are ignored;
-- the name-based constructor calls `WaitTopic(name, UINT32_MAX)` and blocks until the topic exists; the name-based constructors of `ASyncSubscriber` and `QueuedSubscriber` do the same.
+- the name-based constructor calls `WaitTopic(name, UINT32_MAX)` and blocks until the topic exists; the name-based constructor of `ASyncSubscriber` does the same.
 
 ### `ASyncSubscriber`
 
@@ -133,34 +147,6 @@ Key points:
 - without another `StartWaiting()`, later publishes are ignored.
 
 This subscriber suits cases that need only the next result rather than a history.
-
-### `QueuedSubscriber`
-
-Queued subscribers use `SPSCQueue`:
-
-```cpp
-LibXR::SPSCQueue<float> queue(10);
-auto sub = LibXR::Topic::QueuedSubscriber(topic, queue);
-
-float value = 0.0f;
-if (queue.Pop(value) == LibXR::ErrorCode::OK)
-{
-    printf("%.2f\n", value);
-}
-```
-
-To queue the timestamp as well, use `Topic::Message<T>` as the element type:
-
-```cpp
-LibXR::SPSCQueue<LibXR::Topic::Message<float>> queue(10);
-auto sub = LibXR::Topic::QueuedSubscriber(topic, queue);
-```
-
-Behavior:
-
-- the subscriber stores only a pointer to `queue`, so the queue object must outlive the subscriber;
-- each publish directly calls one underlying `SPSCQueueBase::PushBytes()`;
-- if the queue cannot accept the item, that publish is dropped immediately.
 
 ### `Callback`
 
@@ -211,7 +197,6 @@ The first `bool in_isr` indicates whether the current path is in ISR context. Th
 | `PublishFromCallback()` | Publish from callback / ISR context |
 | `SyncSubscriber` | Wait for the next payload into an external object |
 | `ASyncSubscriber` | Capture the next publish after `StartWaiting()` |
-| `QueuedSubscriber` | Forward each publish into an `SPSCQueue` |
 | `Callback::Create()` | Create a callback subscription handle |
 | `RegisterCallback()` | Register a callback |
 | `WaitTopic()` | Wait for a topic by name |
@@ -221,7 +206,7 @@ The first `bool in_isr` indicates whether the current path is in ISR context. Th
 
 - For ordinary typed payloads, prefer `CreateTopic<T>()` instead of passing `sizeof(T)` manually.
 - For immediate delivery, use callbacks or synchronous subscribers.
-- To keep every publish, use `QueuedSubscriber + SPSCQueue`.
+- To buffer every publish, forward payloads from a `Callback` into an `SPSCQueue` (single publisher) or `SlotPool` (multiple publishers); see [SPSCQueue](../../structure/spsc_queue.md).
 - For only the next result, use `ASyncSubscriber` and call `StartWaiting()` again after each `GetData()`.
 - When the latest message is needed, the module keeps the data its subscriber receives, for example by updating a member variable in a callback.
 - Data shared between processes uses [`LinuxSharedTopic`](./linux-shared-topic.md); data carried over a UART or network link uses [Packet Packing and Parsing](./packet-server.md).

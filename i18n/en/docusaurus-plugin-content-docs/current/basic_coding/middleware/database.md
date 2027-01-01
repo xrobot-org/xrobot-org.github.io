@@ -130,4 +130,4 @@ Despite differences in underlying mechanisms, all implementations follow the sam
 
 ## Example Tests
 
-Tests are in [`test/automatic/middleware/database/`](https://github.com/xrobot-org/libxr/tree/master/test/automatic/middleware/database) of the LibXR repository: `database/test_database.cpp` checks `Key` reads, writes, and error codes; `raw_sequential/` checks repeated updates, reopening, and Flash failures; `raw/` also covers size mismatches and damaged-block recovery.
+Tests are in [`test/middleware/`](https://github.com/xrobot-org/libxr/tree/master/test/middleware) of the LibXR repository: `test_database.cpp` checks `Key` reads, writes, and error codes; `test_linux_database_sequential.cpp` checks repeated updates, reopening, and Flash failures; `test_linux_database_raw.cpp` also covers size mismatches and damaged-block recovery.

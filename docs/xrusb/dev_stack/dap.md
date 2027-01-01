@@ -154,13 +154,13 @@ struct InfoStrings {
   - `transfer_abort = false`
   - `swj_clock_hz = 1MHz` 并同步到 `swd_link`
   - SWJ shadow 默认：SWDIO=1、nRESET=1、SWCLK=0
-- 置 `inited_=true`，arm OUT 接收。
+- 复位通道状态，记录 `in_ep_ref_ = data_in_`（使 `IsInited()` 返回 `true`），唤醒工作线程并调用 `TopUpReceives()` 挂起 OUT 接收。
 
 ### 5.2 `UnbindEndpoints(endpoint_pool, in_isr)`
 
 要点：
 
-- 清运行态标志并关闭 SWD 后端。
+- 先清空 `in_ep_ref_`，复位通道状态，发出 USB 中止请求并唤醒工作线程，再关闭调试端口后端。
 - 关闭并释放 IN/OUT 端点，归还给端点池。
 - 复位 shadow 默认值（SWDIO=1、nRESET=1、SWCLK=0）。
 

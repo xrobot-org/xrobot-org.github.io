@@ -41,7 +41,7 @@ USB CDC，OTG FS（STM32F407 工程）：
        {usb_otg_fs_ep2_in_buf, 16}},
       USB::DeviceDescriptor::PacketSize0::SIZE_8, 0x1D50, 0x6199, 0x100,
       {&usb_otg_fs_strings}, {{&usb_otg_fs_cdc}},
-      {reinterpret_cast<void*>(UID_BASE), 12});
+      STM32HardwareID().Data());
   usb_otg_fs.Init(false);
   usb_otg_fs.Start(false);
 ```
@@ -64,12 +64,12 @@ USB CDC，FS 设备（STM32F103 工程）：
                                      {usb_fs_ep2_in_buf, 16, true}},
                                     USB::DeviceDescriptor::PacketSize0::SIZE_8, 0x1D50,
                                     0x6199, 0x100, {&usb_fs_strings}, {{&usb_fs_cdc}},
-                                    {reinterpret_cast<void*>(UID_BASE), 12});
+                                    STM32HardwareID().Data());
   usb_fs.Init(false);
   usb_fs.Start(false);
 ```
 
-`CDCUart` 用 EP1 收发数据、EP2 发送通知，后三个参数依次是 CDC 的接收 FIFO、发送 FIFO 和队列长度。设备构造函数的最后一个参数把 STM32 芯片唯一 ID（12 字节）作为 USB 序列号。USB 设备协议栈见 [XRUSB 协议栈](/docs/xrusb)。
+`CDCUart` 用 EP1 收发数据、EP2 发送通知，后三个参数依次是 CDC 的接收 FIFO、发送 FIFO 和队列长度。OTG 与 FSDEV 设备分别包含 `stm32_usb_otg.hpp` 与 `stm32_usb_fsdev.hpp`；设备构造函数的最后一个参数使用 `STM32HardwareID().Data()`（`stm32_hardware_id.hpp`）把 STM32 芯片唯一 ID（12 字节）作为 USB 序列号。USB 设备协议栈见 [XRUSB 协议栈](/docs/xrusb)。
 
 ## 终端代码示例
 
@@ -77,8 +77,8 @@ USB CDC，FS 设备（STM32F103 工程）：
 
 ```cpp
   // Terminal on usart1
-  STDIO::read_ = usart1.read_port_;
-  STDIO::write_ = usart1.write_port_;
+  STDIO::read_ = usart1.Read.Port();
+  STDIO::write_ = usart1.Write.Port();
   static RamFS ramfs("XRobot");
   static Terminal<32, 32, 5, 5> terminal(ramfs);
   static auto terminal_task = Timer::CreateTask(terminal.TaskFun, &terminal, 10);

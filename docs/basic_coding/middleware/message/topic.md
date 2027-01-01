@@ -6,12 +6,24 @@ sidebar_position: 1
 
 # Topic 基础、订阅与分发语义
 
-`Topic` 是 LibXR 消息系统的核心对象。它表示一条**进程内、精确类型**的发布订阅通道：
+`Topic` 是 LibXR 消息系统的核心对象。它表示一条**进程内、强类型**的发布订阅通道：
 
 - 发布时会同步分发给已注册的订阅者；
-- 支持同步、异步、队列、回调四种消费方式；
+- 支持同步、异步、回调三种消费方式；
 - 自身不保存最近一次消息；
-- 类型约束由 `payload_type_id + payload_size + payload_alignment` 共同定义。
+- 类型约束由 `payload_type_id`、`payload_size` 和 `payload_alignment` 共同定义；
+- `Topic` 与 `Topic::Domain` 仅用名称的 32 位 CRC32 作为键，不保存原字符串也不做字符串比较；同一 domain 内的 topic 名称和全局 domain 名称需避免 CRC32 碰撞（碰撞会被视作同一对象，类型、大小、对齐或多发布者设置不一致时在所有构建中触发致命错误）。
+
+## 命名域 `Topic::Domain`
+
+`Topic::Domain` 用于对 Topic 分组。全局域注册表只分配不释放，不依赖操作系统互斥锁：
+
+- 可在静态构造、ThreadX `tx_application_define` 和调度器启动后使用；
+- 不要在多个线程中并发首次创建未注册的同名域（会触发 `REQUIRE(false)`）。
+
+```cpp
+LibXR::Topic::Domain domain("sensor");
+```
 
 ## 创建 Topic
 
@@ -39,8 +51,10 @@ static Topic CreateTopic(const char* name,
 
 同名 Topic 只在第一次调用时创建，之后的调用返回同一个 Topic：
 
-- `multi_publisher` 由第一次创建决定；
-- 再次获取时类型、大小或对齐与已有 Topic 不一致，或对已有的单发布者 Topic 请求 `multi_publisher`，触发 `REQUIRE` 终止（Release 构建同样生效）。
+- `multi_publisher` 由第一次创建决定，Topic 只分配不释放；
+- 不要在多个线程中并发首次创建未注册的同名 Topic（会触发 `REQUIRE(false)`）；
+- 再次获取时类型、大小或对齐与已有 Topic 不一致，或对已有的单发布者 Topic 请求 `multi_publisher`，在所有构建中触发致命错误（Release 构建同样生效）；
+- 在 ThreadX 下，`multi_publisher = true` 须在 `tx_application_define` 或调度器启动后调用。
 
 也可以直接用显式运行时契约构造：
 
@@ -53,7 +67,7 @@ Topic(const char* name,
       bool multi_publisher = false);
 ```
 
-这条接口主要给需要手动指定类型契约的底层场景使用。普通业务代码优先用 `CreateTopic<T>()`。
+这条接口主要给需要手动指定类型、大小和对齐的底层场景使用。一般使用 `CreateTopic<T>()`。
 
 ## 发布语义
 
@@ -79,8 +93,8 @@ topic.PublishFromCallback(temp, LibXR::MicrosecondTimestamp(2000), true);
 
 发布约束：
 
-- 发布类型必须与 `Topic` 的精确类型契约一致；
-- `Publish()` / `PublishFromCallback()` 接受非 const 左值；payload 类型须满足 `TopicPayload`：非引用、非 cv 的对象类型，可默认构造、可拷贝赋值、可平凡析构；
+- 发布类型必须与 `Topic` 的类型、大小和对齐一致；
+- `Publish()` / `PublishFromCallback()` 接受非 const 左值；payload 类型须满足 `TopicPayload`：非引用、非 cv 的对象类型，非多态，可默认构造、可拷贝赋值、可平凡析构；
 - `multi_publisher = false`（默认）的 Topic 只允许一个发布者，并发发布属于使用错误，发布路径用原子状态检测，Debug 构建下触发断言；
 - `multi_publisher = true` 的 Topic 用 `Mutex` 串行化多个线程的发布，只能用 `Publish()`，调用 `PublishFromCallback()` 在 Debug 构建下触发断言；
 - 需要在回调或中断中发布的 Topic 保持单发布者；
@@ -108,7 +122,7 @@ if (sub.Wait(1000) == LibXR::ErrorCode::OK)
 - 同一时刻只允许一个挂起等待；
 - `GetTimestamp()` 返回最近一次收到的消息时间戳；
 - 只有 `Wait()` 挂起期间的发布会被接收，其余时间的发布被忽略；
-- 按名称构造时调用 `WaitTopic(name, UINT32_MAX)`，Topic 尚未创建时一直阻塞；`ASyncSubscriber`、`QueuedSubscriber` 的按名称构造相同。
+- 按名称构造时调用 `WaitTopic(name, UINT32_MAX)`，Topic 尚未创建时一直阻塞；`ASyncSubscriber` 的按名称构造相同。
 
 ### 异步订阅 `ASyncSubscriber`
 
@@ -132,35 +146,7 @@ if (sub.Available())
 - `GetData()` 取走后，本地状态回到 `IDLE`；
 - 如果不再次 `StartWaiting()`，后续发布会被忽略。
 
-这类订阅者适合“我只关心下一条结果，不需要积压历史”的场景。
-
-### 队列订阅 `QueuedSubscriber`
-
-队列订阅者使用 `SPSCQueue`：
-
-```cpp
-LibXR::SPSCQueue<float> queue(10);
-auto sub = LibXR::Topic::QueuedSubscriber(topic, queue);
-
-float value = 0.0f;
-if (queue.Pop(value) == LibXR::ErrorCode::OK)
-{
-    printf("%.2f\n", value);
-}
-```
-
-如果希望连时间戳一起排队，可以让队列元素类型变成 `Topic::Message<T>`：
-
-```cpp
-LibXR::SPSCQueue<LibXR::Topic::Message<float>> queue(10);
-auto sub = LibXR::Topic::QueuedSubscriber(topic, queue);
-```
-
-行为：
-
-- 队列订阅者内部只保存 `queue` 指针，队列对象必须长期有效；
-- 每次发布直接调用一次底层 `SPSCQueueBase::PushBytes()`；
-- 如果队列塞不进去，这次发布会直接丢掉，不会阻塞发布者。
+这类订阅者适合“只需下一条结果，不需要积压历史”的场景。
 
 ### 回调订阅 `Callback`
 
@@ -211,7 +197,6 @@ topic.RegisterCallback(cb2);
 | `PublishFromCallback()` | 在回调 / ISR 路径发布 |
 | `SyncSubscriber` | 等待下一条消息写入外部对象 |
 | `ASyncSubscriber` | 显式 `StartWaiting()` 后接收下一条 |
-| `QueuedSubscriber` | 把每次发布塞进 `SPSCQueue` |
 | `Callback::Create()` | 创建回调订阅句柄 |
 | `RegisterCallback()` | 注册回调 |
 | `WaitTopic()` | 按名称等待某条 topic 出现 |
@@ -221,7 +206,7 @@ topic.RegisterCallback(cb2);
 
 - 只要是普通强类型消息，优先用 `CreateTopic<T>()`，不要自己传 `sizeof(T)`。
 - 如果只是“收到就处理”，优先用回调或同步订阅。
-- 如果需要保留每次发布的历史，使用 `QueuedSubscriber + SPSCQueue`。
+- 如果需要保留每次发布的历史，在 `Callback` 中将消息推入 `SPSCQueue`（单发布者）或 `SlotPool`（多发布者），见 [SPSCQueue](../../structure/spsc_queue.md)。
 - 只关心下一条结果时用 `ASyncSubscriber`，每次取走数据后再次调用 `StartWaiting()`。
 - 需要最近一次消息时，由模块保存订阅者收到的数据，例如在回调中更新一个成员变量。
 - 进程间共享数据使用 [`LinuxSharedTopic`](./linux-shared-topic.md)，经串口或网络传输使用[数据打包与解析](./packet-server.md)。

@@ -1,5 +1,5 @@
 // RingBuffer simulation kernel (sim.ts) under node 24+ (type stripping). The first block mirrors LibXR's own automatic tests
-// (test/automatic/structure/queue/spsc_queue, test/automatic/core/rw/read_port); the rest checks the simulated STM32UART receive
+// (test/structure/test_spsc_queue.cpp, test/core/test_read_port.cpp); the rest checks the simulated STM32UART receive
 // path against docs/perf/perf-uart.md and the behaviours the widget relies on (reader away, held-off RX interrupt, overrun).
 //   node --test src/components/showcase/RingBuffer/sim.test.mjs
 import { test } from 'node:test';

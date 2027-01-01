@@ -107,6 +107,14 @@ xrobot instance add owner/MySensor
 
 Edit and build directly in the BSP's `Modules/owner/MySensor/`, keeping the changes uncommitted. When they are ready, commit and push them to a branch of the Module repository, then run `xrobot setup --update owner/MySensor` in the BSP to update the lock.
 
-To be added to a BSP, the Module must be listed in a Source; see [Sources](./src_man.md).
+To be added to a BSP, the Module must be listed in a Source; see [Sources](./src_man.md). A board-specific or in-development Module (for example created by `xrobot new-module` under `Modules/local/MySensor`) can also be requested directly as a local Module without publishing to a Source index first:
+
+```bash
+xrobot module add --path Modules/local/MySensor
+xrobot setup
+xrobot instance add local/MySensor
+```
+
+See [Module Requests and the Lock](./setup.md#local-modules) for path rules, `.gitignore` handling, and locking behavior.
 
 The `.github/workflows/build.yml` that `new-module` writes calls the shared Module CI; its steps and inputs are described in [CI and Firmware Release](./ci.md#module-ci).

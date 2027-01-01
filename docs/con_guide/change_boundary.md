@@ -22,7 +22,7 @@ sidebar_position: 4
 - 与当前问题无关的性能优化
 - 把历史代码整体翻写成另一套结构
 
-驱动与并发相关改动必须尤其谨慎，包括中断路径、DMA 路径、`ReadPort / WritePort / Operation`、`Topic / LinuxSharedTopic`、`Semaphore / Thread / ASync`。对这类改动，说明里至少要写清楚改了哪条路径、改变了什么语义，以及如何验证没有引入回归：
+驱动与并发相关改动必须尤其谨慎，包括中断路径、DMA 路径、`ReadPort / WritePort / MakeSync`、`Topic / LinuxSharedTopic`、`Semaphore / Thread / Timer`。对这类改动，说明里至少要写清楚改了哪条路径、改变了什么语义，以及如何验证没有引入回归：
 
 - 借出缓冲区或槽位的接口，按每种返回码写明内存归属、失败后的状态、是否会同步回调以及重入限制。
 - 例如 `Endpoint::Submit`（`src/driver/usb/core/ep.hpp` 与 `ep_slots.cpp`）：若槽位已在 `Close` 时作废，先回收再返回 `ABORTED`；若有效但超长，返回 `SIZE_ERR` 并由调用方继续持有。如果把长度检查挪到作废检查之前，已作废又超长的槽位就会误返回 `SIZE_ERR` 且没有回收。

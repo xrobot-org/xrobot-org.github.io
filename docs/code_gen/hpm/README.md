@@ -124,6 +124,9 @@ using namespace LibXR;
 /* User Code Begin 1 */
 /* User Code End 1 */
 
+// DMA buffers: 64-byte-aligned dma_mgr staging buffer for each I2C.
+alignas(64) static uint8_t i2c3_buf[64];
+
 extern "C" void app_main(void)
 {
   /* User Code Begin 2 */
@@ -141,14 +144,14 @@ extern "C" void app_main(void)
   static HPMGPIO pa10(HPM_GPIO0, GPIO_DI_GPIOA, 10, IRQn_GPIO0_A);
   static HPMGPIO pa3(HPM_GPIO0, GPIO_DI_GPIOA, 3, IRQn_GPIO0_A);
 
-  // I2C: blocking transfers; the DMA-backed background path runs on dma_mgr.
-  static HPMI2C i2c3(HPM_I2C3, clock_i2c3, {100000U});
+  // I2C: async transfers via dma_mgr DMA (with FIFO interrupt fallback).
+  static HPMI2C i2c3(HPM_I2C3, clock_i2c3, i2c3_buf, {100000U});
 
   // PWM on a GPTMR comparator: the SoC has no PWM peripheral, so HPMPWM takes its GPTMR
   // fallback path; the duty comparator is fixed at 0 and SetConfig is called when
   // libxr_config sets a frequency.
   static HPMPWM pwm_gptmr0_ch1(reinterpret_cast<LibXRHpmPwmType*>(HPM_GPTMR0),
-                               clock_gptmr0, 1, 0, HPMPWM::Polarity::NORMAL);
+                               clock_gptmr0, 1, 0, PWM::Polarity::ACTIVE_HIGH);
 
   // Hardware registration
   XR_REGISTER(power_manager, LibXR::PowerManager);
@@ -172,7 +175,7 @@ extern "C" void app_main(void)
 
 ## 生成的对象与命名
 
-生成的对象来自 LibXR 有驱动的配置：每个 GPIO 引脚一个对象，每个同时选了 SCL 和 SDA 的 I2C 一个对象；GPTMR 上的 PWM 见下文。其余配置（UART、SPI、MCAN、ADC、ACMP、USB、缺 SCL 或 SDA 的 I2C、只有捕获输入的 GPTMR 等）列入配置摘要的 Other，只作展示。
+生成的对象来自 LibXR 有驱动的配置：每个 GPIO 引脚一个对象，每个同时选了 SCL 和 SDA 的 I2C 一个对象，原生 PWM 外设或 GPTMR 比较器上的 PWM 对象，以及可选的 `USB0` 设备及其 CDC 虚拟串口。其余配置（UART、SPI、MCAN、ADC、ACMP、缺 SCL 或 SDA 的 I2C、只有捕获输入的 GPTMR 等）列入配置摘要的 Other，只作展示。
 
 生成结果总是包含 `static HPMPowerManager power_manager;`，位置在 `PlatformInit()` 之后；使用 XRobot 时按 `PowerManager` 注册，且排在其他对象之前。`power_manager` 是保留名，GPIO 名字与它相同会使生成报错。生成的代码需要带 `PowerManager` 的 LibXR，即 v2.0.1 或更新版本。`power reset|shutdown|bootloader` 命令由用户代码调用 `power_manager.RegisterCommand(ramfs)` 注册，生成器不生成这条调用。
 
@@ -181,34 +184,42 @@ extern "C" void app_main(void)
 | 配置 | 对象名 | 例子 |
 | --- | --- | --- |
 | GPIO | `p` 加小写的端口字母和去掉前导零的线号，`GPIO` 段可改名 | `pa10`、`pa3`（PA03） |
-| I2C | 外设名的小写 | `i2c3` |
+| I2C | 外设名的小写（配套 64 字节对齐的 `<对象名>_buf`） | `i2c3`、`i2c3_buf` |
+| 原生 PWM | `pwm_<实例小写>_p<输出号>`（按实例内通道升序分配比较器索引） | `pwm_pwm0_p0` |
 | GPTMR 上的 PWM | `pwm_<实例小写>_ch<比较器号>` | `pwm_gptmr0_ch1` |
+| USB0 CDC 虚拟串口 | `usb0_cdc`、`usb0_cdc2`……（按 `LibXR::UART` 注册） | `usb0_cdc` |
 
-GPTMR 的每个比较器（COMP_n）生成一个 PWM 对象，走 `HPMPWM` 的 GPTMR 路径；对象只在 SoC 没有 PWM 外设时生成，判定依据是芯片的引脚数据里有没有 PWM 外设的信号：HPM5301 没有，HPM5361 有，后者的 GPTMR 列入 Other 只作展示。占空比比较器固定为 0，极性为 `NORMAL`；对象和注册无条件生成，包在预处理条件里会使 XRobot 的生成器拒绝该文件。
+有原生 PWM 外设的 SoC（如 HPM5361）为每个 `P_<n>` 输出生成一个原生 `HPMPWM`（使用 `clock_mot0`，输出索引为 `n`，比较器索引从 0 起顺序分配，并附带 `static_assert` 校验 SDK 索引上限），此时该 SoC 的 GPTMR 列入 Other 只作展示。没有 PWM 外设的 SoC（如 HPM5301）为 GPTMR 的每个比较器（`COMP_n`）生成一个 `HPMPWM` 回退对象，占空比比较器固定为 0。两条路径的极性均为 `PWM::Polarity::ACTIVE_HIGH`；对象和注册无条件生成，包在预处理条件里会使 XRobot 的生成器拒绝该文件。
+
+当 Pinmux Tool 同时选中 `USBPHY` 的 `USB_DM` 和 `USB_DP` 且在 `libxr_config.yaml` 中将 `USB.usb0.enable` 设为 `true` 时，生成器开启 `USB0` 时钟并构造 `HPMUSB` 设备对象及 CDC 虚拟串口（`usb0_cdc`、`usb0_cdc2`……）。HPM5300 系列硬件端点上限为 8（EP0..EP7），最多支持 3 路 CDC。启用 `USB0` 且首次未设置 `terminal_source` 时，终端默认绑定到首路 CDC（`usb0_cdc`）。
 
 ---
 
 ## libxr_config.yaml
 
-`User/libxr_config.yaml` 保存代码生成的设置。文件不存在时按默认值新建；之后每次生成补上缺少的设置，已有的值保持不变。`.hpmpc` 只记录引脚，速率和频率以这里的设置为准。
+`User/libxr_config.yaml` 保存代码生成的设置。文件不存在时按默认值新建；之后每次生成补上缺少的设置，已有的值保持不变。`.hpmpc` 只记录引脚，速率、缓冲区长度、USB 参数和频率以这里的设置为准。
 
 | 段 | 键与默认值 | 说明 |
 | --- | --- | --- |
-| `I2C` | `speed: 100000` | 总线速率，单位 Hz，段中每个实例一项，键为小写的实例名；取值须为 100000、400000 或 1000000（HPM 的 I2C 驱动支持的档位），其他值使生成报错 |
+| `I2C` | `speed: 100000`、`buffer_size: 64` | 总线速率（Hz）须为 100000、400000 或 1000000；`buffer_size` 为 64 字节对齐的 DMA 暂存区长度，须为 64 的正整数倍 |
 | `PWM` | `frequency`（默认 null） | 每个对象一项；null 时不调用 `SetConfig`，设置了必须是正整数（Hz） |
 | `GPIO` | 键为引脚名，值为新名字 | 引脚改名；值为 null 时保留默认名。段中列出工程读到的每个引脚 |
+| `USB` | `usb0`: `enable: false`、`high_speed: false`、`tx_buffer_size: 512`、`rx_buffer_size: 512`、`vid: 7504`（0x1D50）、`pid: 24985`（0x6199）、`bcd: 256`（0x0100）、`manufacturer`、`product`、`serial`、`cdc`（默认 `[{queue_size: 8, tx_fifo_size: 512, rx_fifo_size: 512}]`） | `USB0` 默认关闭；开启后最多配置 3 路 CDC，每项可选 `interface` 字符串 |
+| `terminal_source` | 未设置时（USB0 启用）默认 `usb0_cdc` | 设为 `''` 或 `none` 关闭终端；指向未生成或未启用的 CDC 串口时给出警告 |
+| `Terminal` | `read_buff_size: 32`、`max_line_size: 32`、`max_arg_number: 5`、`max_history_number: 5` | 启用终端时写入，作为 `Terminal<...>` 的模板参数 |
 
 设置值为 null 时取默认值；数值也可以写成字符串形式的整数字面量（如 `'0x61A80'`）。设置键不区分大小写，文件中已有的写法保持不变。GPIO 的新名字必须是合法的 C++ 标识符，不能是 C++ 关键字或保留标识符，不能与 HPM SDK 的宏、生成代码中的名字或其他对象重名，不满足的名字一次全部列出后生成报错；引脚离开工程后，它值为 null 的改名项随之删除，写了名字的保留并给出警告。
 
-HPM 的生成器不创建 UART 对象（LibXR 的 HPM UART 驱动还没有合入），所以不生成终端；文件中写了 `terminal_source` 时给出警告。
+HPM 的生成器仅创建 USB0 CDC 虚拟串口，终端需绑定到已启用的 `usb0_cdc`。
 
 以下是 bsp-hpm5301evklite 首次生成的 `User/libxr_config.yaml`：
 
 ```yaml
-generator: 6.0.1
+generator: 6.0.2
 I2C:
   i2c3:
     speed: 100000
+    buffer_size: 64
 PWM:
   pwm_gptmr0_ch1:
     frequency:

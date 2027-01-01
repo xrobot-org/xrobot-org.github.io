@@ -73,6 +73,19 @@ Names are normalized to lowercase internally. Cross-compiling requires `LIBXR_SY
 
 The default library kind is static. `LIBXR_DEBUG_BUILD` follows the build type by default: when it is not set explicitly, it is recomputed on every configure from the current build type (on for Debug, off otherwise) as a normal variable that is not written to the cache, so switching the build type in an existing build directory takes effect immediately; once set explicitly with `-DLIBXR_DEBUG_BUILD=ON/OFF`, the value becomes a cache entry and is kept on later reconfigures. `LIBXR_DEV_ASSERT_BUILD` separately controls `DEV_ASSERT`.
 
+## Memory policies
+
+These variables control the compile-time implementation policies for `LibXR::Memory::FastCopy()`, `FastMove()`, `FastSet()`, and `FastCmp()` (case-insensitive; unsupported values stop configuration with `FATAL_ERROR`):
+
+| Variable | Accepted values | Default | Description |
+| --- | --- | --- | --- |
+| `LIBXR_FASTCOPY_POLICY` | `SHIFTED_ODD`, `SHIFTED_ALL`, `STD_LIBC`, `UNALIGNED_WORD` | `SHIFTED_ALL` on CH32; `STD_LIBC` on Linux, Webots, WebAssembly, ESP Xtensa, and ESP RISC-V with `CONFIG_LIBC_OPTIMIZED_MISALIGNED_ACCESS`; otherwise `SHIFTED_ODD` | Controls the misalignment strategy of `Memory::FastCopy()`. `SHIFTED_ODD` and `SHIFTED_ALL` balance code size and alignment safety; `STD_LIBC` delegates to libc `memcpy`; `UNALIGNED_WORD` trades alignment assumptions for throughput and requires hardware unaligned access (such as ARMv7-M Normal Memory with `UNALIGN_TRP=0`). |
+| `LIBXR_FASTMOVE_POLICY` | `BUILTIN`, `STD_LIBC` | `STD_LIBC` on Linux, Webots, WebAssembly, and ESP RISC-V with `CONFIG_LIBC_OPTIMIZED_MISALIGNED_ACCESS`; otherwise `BUILTIN` | Selects built-in (`BUILTIN`) or libc (`STD_LIBC`) for `Memory::FastMove()`. |
+| `LIBXR_FASTSET_POLICY` | `BUILTIN`, `STD_LIBC` | `STD_LIBC` on Linux, Webots, WebAssembly, and ESP Xtensa; otherwise `BUILTIN` | Selects built-in (`BUILTIN`) or libc (`STD_LIBC`) for `Memory::FastSet()`. |
+| `LIBXR_FASTCMP_POLICY` | `BUILTIN`, `STD_LIBC` | `STD_LIBC` on Linux, Webots, and WebAssembly; otherwise `BUILTIN` | Selects built-in (`BUILTIN`) or libc (`STD_LIBC`) for `Memory::FastCmp()`. |
+
+On host platforms or targets with vectorized libc routines, `STD_LIBC` generally offers higher throughput and avoids extra built-in loop code size. On MCUs with minimal libc implementations or strict alignment traps, `BUILTIN` / `SHIFTED_ODD` / `SHIFTED_ALL` provide predictable code size and safe performance.
+
 ## Logging and formatting
 
 These variables become public compile definitions:

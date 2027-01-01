@@ -73,6 +73,19 @@ CMake 内部会把配置名称转换为小写。交叉编译时须设置 `LIBXR_
 
 未指定库类型时默认构建静态库。`LIBXR_DEBUG_BUILD` 默认跟随构建类型：未显式设置时，每次配置按当前构建类型重新计算（Debug 开启、其余关闭），作为普通变量不写入缓存，同一构建目录中切换构建类型后立即生效；用 `-DLIBXR_DEBUG_BUILD=ON/OFF` 显式设置后该值进入缓存，此后始终按用户的值。`LIBXR_DEV_ASSERT_BUILD` 独立控制 `DEV_ASSERT`。
 
+## 内存操作策略
+
+以下变量在编译期控制 `LibXR::Memory::FastCopy()`、`FastMove()`、`FastSet()` 和 `FastCmp()` 的实现策略（大小写不敏感，传入非法值会在 CMake 配置阶段触发 `FATAL_ERROR`）：
+
+| 变量 | 可选值 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `LIBXR_FASTCOPY_POLICY` | `SHIFTED_ODD`、`SHIFTED_ALL`、`STD_LIBC`、`UNALIGNED_WORD` | CH32 为 `SHIFTED_ALL`；Linux、Webots、WebAssembly、ESP Xtensa 与启用 `CONFIG_LIBC_OPTIMIZED_MISALIGNED_ACCESS` 的 ESP RISC-V 为 `STD_LIBC`；其余为 `SHIFTED_ODD` | 控制 `Memory::FastCopy()` 的错位拷贝策略。`SHIFTED_ODD` 与 `SHIFTED_ALL` 兼顾代码体积与对齐安全；`STD_LIBC` 复用 libc 的 `memcpy`；`UNALIGNED_WORD` 通过非对齐字读写换取吞吐，需硬件支持非对齐访问（例如 ARMv7-M Normal Memory 且未开启 `UNALIGN_TRP`）。 |
+| `LIBXR_FASTMOVE_POLICY` | `BUILTIN`、`STD_LIBC` | Linux、Webots、WebAssembly 与启用 `CONFIG_LIBC_OPTIMIZED_MISALIGNED_ACCESS` 的 ESP RISC-V 为 `STD_LIBC`；其余为 `BUILTIN` | 控制 `Memory::FastMove()` 使用内建实现（`BUILTIN`）或标准库（`STD_LIBC`）。 |
+| `LIBXR_FASTSET_POLICY` | `BUILTIN`、`STD_LIBC` | Linux、Webots、WebAssembly 与 ESP Xtensa 为 `STD_LIBC`；其余为 `BUILTIN` | 控制 `Memory::FastSet()` 使用内建实现（`BUILTIN`）或标准库（`STD_LIBC`）。 |
+| `LIBXR_FASTCMP_POLICY` | `BUILTIN`、`STD_LIBC` | Linux、Webots、WebAssembly 为 `STD_LIBC`；其余为 `BUILTIN` | 控制 `Memory::FastCmp()` 使用内建实现（`BUILTIN`）或标准库（`STD_LIBC`）。 |
+
+在宿主平台或带向量化 libc 的芯片上，`STD_LIBC` 通常提供更高吞吐并避免内建循环的额外代码体积；在 libc 实现较简单或受对齐陷阱限制的 MCU 上，`BUILTIN` / `SHIFTED_ODD` / `SHIFTED_ALL` 可以保持可控的代码体积与性能。
+
 ## 日志与格式化
 
 以下变量会变成公开编译定义：

@@ -6,7 +6,7 @@ sidebar_position: 4
 
 # SPI (Serial Peripheral Interface)
 
-`LibXR::SPI` provides a platform-agnostic abstraction for SPI bus communication. It supports full-duplex transfers, register read/write operations, prescaler selection, and optional double-buffer helpers, making it suitable for peripherals such as sensors and displays.
+`LibXR::SPI` inherits from `LibXR::Bus` and defines the physical SPI bus interface and device registration. When multiple peripherals share one SPI bus, each driver obtains an `SPIDevice` handle from `RegisterDevice()` during initialization so the bus serializes requests and manages chip-select (CS).
 
 ## Interface Overview
 
@@ -14,20 +14,21 @@ sidebar_position: 4
 
 ```cpp
 enum class ClockPolarity : uint8_t {
-  LOW,   // Idle low level
-  HIGH   // Idle high level
+  LOW = 0,  // Clock idle low
+  HIGH = 1  // Clock idle high
 };
 
 enum class ClockPhase : uint8_t {
-  EDGE_1, // Sample on the first clock edge
-  EDGE_2  // Sample on the second clock edge
+  EDGE_1 = 0,  // Sample on first clock edge
+  EDGE_2 = 1   // Sample on second clock edge
 };
 
 enum class Prescaler : uint8_t {
-  DIV_1 = 0, DIV_2, DIV_4, DIV_8, DIV_16, DIV_32, DIV_64, DIV_128,
-  DIV_256, DIV_512, DIV_1024, DIV_2048, DIV_4096, DIV_8192,
-  DIV_16384, DIV_32768, DIV_65536,
-  UNKNOWN = 0xFF // Unknown divider
+  DIV_1 = 0, DIV_2 = 1, DIV_4 = 2, DIV_8 = 3, DIV_16 = 4,
+  DIV_32 = 5, DIV_64 = 6, DIV_128 = 7, DIV_256 = 8, DIV_512 = 9,
+  DIV_1024 = 10, DIV_2048 = 11, DIV_4096 = 12, DIV_8192 = 13,
+  DIV_16384 = 14, DIV_32768 = 15, DIV_65536 = 16,
+  UNKNOWN = 0xFF  // Unknown prescaler
 };
 ```
 
@@ -42,96 +43,96 @@ struct Configuration {
 };
 ```
 
-### Primary APIs
+### SPI Bus Base Class (`SPI : public Bus`)
 
 ```cpp
-// Construction & configuration
-SPI(RawData rx_buffer, RawData tx_buffer);
-virtual ErrorCode SetConfig(Configuration config) = 0;
-inline Configuration& GetConfig();
-inline bool IsDoubleBuffer() const;
+class SPI : public Bus {
+ public:
+  using Callback = LibXR::Callback<ErrorCode>;
 
-// Rate / prescaler capabilities
-virtual uint32_t GetMaxBusSpeed() const = 0;
-virtual Prescaler GetMaxPrescaler() const = 0;
-static constexpr uint32_t PrescalerToDiv(Prescaler prescaler);
-uint32_t GetBusSpeed() const;
-Prescaler CalcPrescaler(uint32_t target_max_bus_speed,
-                        uint32_t target_min_bus_speed,
-                        bool increase);
+  SPI(RawData rx_buffer, RawData tx_buffer);
 
-// Buffer management and double-buffer helpers
-RawData GetRxBuffer();
-RawData GetTxBuffer();
-void SwitchBuffer();
-void SetActiveLength(size_t len);
-size_t GetActiveLength() const;
+  // Register a device handle on the shared bus during initialization
+  SPIDevice RegisterDevice(GPIO* select = nullptr, bool select_level = false);
 
-// Transfer interface
-virtual ErrorCode ReadAndWrite(RawData read_data,
-                               ConstRawData write_data,
-                               OperationRW& op,
-                               bool in_isr = false) = 0;
+  // Raw physical transfers (caller must own an idle bus; no automatic CS)
+  virtual ErrorCode ReadAndWrite(RawData read_data, ConstRawData write_data,
+                                 Callback callback, bool in_isr = false) = 0;
+  virtual ErrorCode Read(RawData data, Callback callback, bool in_isr = false);
+  virtual ErrorCode Write(ConstRawData data, Callback callback, bool in_isr = false);
+  virtual ErrorCode Transfer(bool second, size_t size,
+                             Callback callback, bool in_isr = false) = 0;
 
-virtual ErrorCode Read(RawData read_data,
-                       OperationRW& op,
-                       bool in_isr = false);
-virtual ErrorCode Write(ConstRawData write_data,
-                        OperationRW& op,
-                        bool in_isr = false);
+  // Buffer overlap check
+  static bool HasValidBufferOverlap(RawData read_data, ConstRawData write_data) noexcept;
 
-virtual ErrorCode Transfer(size_t size,
-                           OperationRW& op,
-                           bool in_isr = false) = 0;
+  // Configuration and clock/prescaler helpers
+  virtual ErrorCode SetConfig(Configuration config) = 0;
+  inline Configuration& GetConfig();
+  inline bool IsDoubleBuffer() const;
+  virtual uint32_t GetMaxBusSpeed() const = 0;
+  virtual Prescaler GetMinPrescaler() const;
+  virtual Prescaler GetMaxPrescaler() const = 0;
+  static constexpr uint32_t PrescalerToDiv(Prescaler prescaler);
+  uint32_t GetBusSpeed() const;
+  Prescaler CalcPrescaler(uint32_t target_max_bus_speed,
+                          uint32_t target_min_bus_speed,
+                          bool increase);
 
-// Register read/write
-virtual ErrorCode MemWrite(uint16_t reg,
-                           ConstRawData write_data,
-                           OperationRW& op,
-                           bool in_isr = false) = 0;
+  // Shared buffer access
+  RawData GetRxBuffer(bool second = false);
+  RawData GetTxBuffer(bool second = false);
 
-virtual ErrorCode MemRead(uint16_t reg,
-                          RawData read_data,
-                          OperationRW& op,
-                          bool in_isr = false) = 0;
-```
-
-- `OperationRW` is an alias of `WriteOperation` (SPI read/write completion reports `ErrorCode` uniformly).
-- `in_isr` indicates whether this SPI operation is initiated/progressed in ISR context (forwarded to the underlying implementation).
-- `GetConfig()` returns the currently stored configuration reference; `IsDoubleBuffer()` only reflects whether `config_.double_buffer` is currently enabled.
-
-See [Operation Model](../core/core-op.md) and [BLOCK Timeout and Completion Handoff](../../adv_coding/driver/block_timeout_semantics.md) for completion modes of `OperationRW`.
-
-### Operation Struct
-
-```cpp
-struct ReadWriteInfo {
-  RawData read_data;
-  ConstRawData write_data;
-  OperationRW op;
+ protected:
+  ErrorCode ValidateConfig(const Configuration& config) const;
 };
 ```
 
+- `SPI::RegisterDevice(GPIO* select = nullptr, bool select_level = false)` registers a device node during initialization and returns an `SPIDevice` handle. `select_level` sets the active CS level (active low by default).
+- `SPI::HasValidBufferOverlap(read_data, write_data)` checks full-duplex RX/TX buffer ranges: it returns `true` when disjoint, empty, or sharing the same base address (`read_data.addr_ == write_data.addr_`), and `false` on partial overlap.
+- `SPI::Transfer(bool second, size_t size, Callback callback, bool in_isr = false)` uses the shared bus buffer (`second` applies when double buffering is enabled); the caller selects the buffer half explicitly.
+- `ValidateConfig()` returns `ErrorCode::SIZE_ERR` if double buffering is requested with odd-sized `rx_buffer_` or `tx_buffer_`.
+
+### Device Handle (`SPIDevice`)
+
+Peripheral drivers normally submit requests through `SPIDevice` (derived from `BusDevice`):
+
+```cpp
+class SPIDevice : public BusDevice {
+ public:
+  Fixed<Detail::BusLockOp> Lock;                  // Inherited from BusDevice: async exclusive lock
+  Fixed<Detail::SpiReadOp> Read;                  // Async read-only operation (auto CS)
+  Fixed<Detail::SpiWriteOp> Write;                // Async write-only operation (auto CS)
+  Fixed<Detail::SpiReadAndWriteOp> ReadAndWrite;  // Async full-duplex operation (auto CS)
+  Fixed<Detail::SpiTransferOp> Transfer;          // Shared-buffer async operation (auto CS)
+
+  ErrorCode Select(BusLock* lock);                // Manually assert and hold CS while locked
+  ErrorCode Deselect(BusLock* lock);              // Release manual CS and restore per-transfer auto CS
+  SPI& GetBus() const;                            // Access underlying SPI bus reference
+};
+```
+
+Asynchronous call signatures:
+
+- `Read(RawData rx, Callback<ErrorCode> cb = {}, BusLock* lock = nullptr, bool in_isr = false) -> AsyncRequest`
+- `Write(ConstRawData tx, Callback<ErrorCode> cb = {}, BusLock* lock = nullptr, bool in_isr = false) -> AsyncRequest`
+- `ReadAndWrite(RawData rx, ConstRawData tx, Callback<ErrorCode> cb = {}, BusLock* lock = nullptr, bool in_isr = false) -> AsyncRequest`
+- `Transfer(bool second, size_t size, Callback<ErrorCode> cb = {}, BusLock* lock = nullptr, bool in_isr = false) -> AsyncRequest`
+- `Lock(Callback<ErrorCode, BusLock*> callback, bool in_isr = false) -> AsyncRequest`
+
+Each handle can be wrapped with `MakeSync` for synchronous calls, for example `MakeSync(dev.Read, std::chrono::milliseconds{100})`; keep the wrapper in a scope that outlives its calls. `MakeSync(dev.Lock, std::chrono::milliseconds{100})` returns a `BusLockGuard`.
+
+### Exclusive Locking (`BusLock` and `BusLockGuard`)
+
+- `BusLock` represents exclusive ownership of the physical bus and can be passed across asynchronous callbacks. Call `Unlock(bool in_isr = false)` to release ownership, or `Migrate(const BusDevice& target)` to transfer ownership to an idle device on the same bus.
+- `BusLockGuard` is an RAII wrapper for synchronously acquired locks. Check `Error() == ErrorCode::OK`, borrow `BusLock*` via `GetLock()`, release early with `Unlock()`, or let destruction release a still-owned lock.
+- While holding a lock, callers may use `Select(lock)` / `Deselect(lock)` to keep CS asserted across multiple transfers, or change bus configuration via `GetBus().SetConfig(...)` for heterogeneous slaves and restore it before unlocking. If `Unlock()` is called while manual CS is active, CS stays asserted until admitted locked transfers finish and is released before the bus returns to idle.
+
 ## Behavior
 
-The following rules apply to `ReadAndWrite()`, `Read()`, `Write()`, `Transfer()`, `MemRead()` and `MemWrite()`:
-
-- An SPI object handles one transfer at a time and does not queue. While the previous transfer is still running, a new call returns `BUSY`.
-- A `BLOCK` operation returns the transfer result, or `TIMEOUT` when the wait times out. Other operations return `OK` to mean that the transfer has started or has already completed; the result is reported through the `Operation`.
-- When the length exceeds the backend constructor parameter `dma_enable_min_size` (3 by default on STM32, CH32, ESP32 and MSPM0) and the backend can use DMA, the transfer runs by DMA and the result is reported from the completion interrupt; other transfers complete by polling inside the call, and the callback has run or the polling status has been updated before the call returns.
-- The `rx_buffer` and `tx_buffer` passed to the constructor are the buffers the backend transfers through. `ReadAndWrite()` and the other calls first copy the write data into the transmit buffer and copy the received data into `read_data` after the transfer, so a single transfer cannot be longer than the buffer; a longer one triggers an `ASSERT`. With double buffering enabled, each buffer is split in two halves and a single transfer is limited to the size of one half.
-- `Transfer(size, op)` copies nothing: it sends the first `size` bytes already written to `GetTxBuffer()`, and the received data stays in `GetRxBuffer()`.
-
-## Feature Summary
-
-- Supports configuration of SPI clock **polarity** and **phase**.
-- **Prescaler** and **bus-rate calculation**: choose an appropriate prescaler within a target speed range.
-- Provides full-duplex transfer APIs together with buffer helpers such as `GetRxBuffer()` / `GetTxBuffer()`, `SwitchBuffer()`, and `SetActiveLength()` when double-buffered paths are used.
-- A generic operation model (`OperationRW = WriteOperation`) supporting synchronous, callback, and polling modes.
-
-## Notes
-
-- `ReadAndWrite(...)`, `Transfer(...)`, `MemRead(...)`, and `MemWrite(...)` are abstract behaviors that platform implementations must provide; this page does not assume all backends share the same register protocol or DMA organization.
-- In the current implementation, `GetRxBuffer()` / `GetTxBuffer()` return the constructor-provided `rx_buffer_ / tx_buffer_` when double buffering is disabled, and the current active half when it is enabled.
-- `SwitchBuffer()` only changes internal `DoubleBuffer` state when `double_buffer == true`; otherwise it is a no-op.
-- `SetActiveLength()` / `GetActiveLength()` currently operate only on the transmit-side `double_buffer_tx_` auxiliary length field.
+- Each registered device has one request slot. Distinct devices may submit concurrently to the same `SPI` bus and are serialized by `Bus::Service()`. Submitting to an occupied device slot returns `ErrorCode::BUSY`.
+- `SPIDevice` `Read`, `Write`, and `ReadAndWrite` borrow caller-provided buffers directly until physical completion. With an empty callback, success on submission only means the request was accepted; callers must keep buffers valid and unmodified until completion. `Transfer` uses the shared bus buffer.
+- `ReadAndWrite` requires RX and TX buffers to be disjoint or use the exact same base address (`rx.addr_ == tx.addr_`). Callers can check ranges with `SPI::HasValidBufferOverlap()`.
+- Direct calls to `SPI::Read`, `SPI::Write`, `SPI::ReadAndWrite`, and `SPI::Transfer` require the caller to own an idle bus; they perform no ownership checks and no automatic CS control. Non-`OK` returns reject without callback; `OK` invokes the callback once (possibly inline before return).
+- Normal transfer completions and `Lock` grant callbacks execute inside `Bus::Service()`'s serialized context. Calling synchronous waits (such as `MakeSync`-wrapped calls) on the same bus from these callbacks causes self-deadlock or waits until `TIMEOUT`.
+- STM32, CH32, ESP32, and MSPM0 backends default to `dma_enable_min_size = 3`. Transfers larger than the threshold use async DMA when available; shorter transfers poll inline.

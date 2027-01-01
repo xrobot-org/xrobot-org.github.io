@@ -75,7 +75,7 @@ typedef RBTree<uint32_t>::Node<Block>* TopicHandle;
 - include 由 clang-format 按分组排序（`IncludeBlocks: Regroup`），同一组内按字母顺序排列。
 
 ```cpp
-#include "async.hpp"
+#include "crc.hpp"
 #include "database.hpp"
 #include "double_buffer.hpp"
 #include "event.hpp"

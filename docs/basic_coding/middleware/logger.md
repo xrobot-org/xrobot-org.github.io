@@ -27,7 +27,7 @@ XR_LOG_WARN("Low battery");
 XR_LOG_ERROR("Sensor failure");
 ```
 
-日志发布到 `/xr/log`；等级值不大于 `LIBXR_LOG_OUTPUT_LEVEL` 且 `STDIO::write_` 已设置时，同时打印到终端。Linux 上 `STDIO::write_` 由 `PlatformInit()` 创建；MCU 上由应用指定，例如 `LibXR::STDIO::write_ = uart.write_port_;`（见 [IO 读写抽象](../core/core-rw.md) 的 STDIO 一节）。
+日志发布到 `/xr/log`；等级值不大于 `LIBXR_LOG_OUTPUT_LEVEL` 且 `STDIO::write_` 已设置时，同时打印到终端。Linux 上 `STDIO::write_` 由 `PlatformInit()` 创建；MCU 上由应用指定，例如 `LibXR::STDIO::write_ = uart.Write.Port();`（见 [IO 读写抽象](../core/core-rw.md) 的 STDIO 一节）。
 
 ---
 

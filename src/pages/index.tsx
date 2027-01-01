@@ -71,7 +71,7 @@ const BOOK_ICON =
 function HeroTags(): JSX.Element {
   const [copied, setCopied] = useState(false);
   const copyEmail = () => {
-    void copyTextToClipboard('Cong.Liu_Xiao@outlook.com').then((ok) => {
+    void copyTextToClipboard('contact@xrobot.work').then((ok) => {
       if (!ok) return; // never claim success when every copy strategy failed
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);

@@ -59,4 +59,4 @@ Multi-device chains use `JtagProtocol::ChainConfig` to specify device count, sel
 
 ## CMSIS-DAP
 
-CMSIS-DAP v1/v2 JTAG profiles bind the same backend through `SetJtag()`. See [DAP v1](../xrusb/dev_stack/dap-v1.md) and [DAP v2](../xrusb/dev_stack/dap.md) for profile and USB endpoint configuration.
+The CMSIS-DAP v2 JTAG profile binds the same backend through `SetJtag()`. See [DAP v2](../xrusb/dev_stack/dap.md) for profile and USB endpoint configuration.

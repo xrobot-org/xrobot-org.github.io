@@ -17,7 +17,7 @@ sidebar_position: 2
 ## Test Code
 
 ```cpp
-STDIO::write_ = uart_cdc.write_port_;
+STDIO::write_ = uart_cdc.Write.Port();
 constexpr uint32_t PACK_ID = 0x123;
 constexpr CAN::Type PACK_TYPE = CAN::Type::STANDARD;
 constexpr uint32_t PACK_NUM = 8;

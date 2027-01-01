@@ -77,14 +77,15 @@ set(LIBXR_DRIVER hpm)
 - `hpm_gpio.*`：GPIO
 - `hpm_i2c.*`：I2C 主机
 - `hpm_pwm.*`：PWM
+- `hpm_usb.*`：USB0 设备（CDC 虚拟串口）
 - `hpm_timebase.*`：基于 MCHTMR 的时间基准
-- `hpm_dma.*`：初始化 SDK 的 dma_mgr（只做一次），供 I2C 的 DMA 后台路径使用
+- `hpm_dma.*`：初始化 SDK 的 dma_mgr（只做一次），供 I2C 的异步 DMA 传输使用
 
 驱动只调用 SDK 的驱动函数；外设的引脚复用、时钟和初始化顺序由工程负责（`init_bsp_pins()`、`board_init()` 和 `init_*_clock()`），LibXR 对象在 `app_main()` 中创建。驱动依赖 SDK 的 `dma_mgr` 组件，BSP 用 `CONFIG_DMA_MGR 1` 启用它。
 
-`HPMI2C` 在 SDK 的 `hpm_i2c_drv` 之上实现 LibXR 的 I2C 主机抽象：阻塞式字节流传输和寄存器/存储器地址式传输；默认 7 位主机寻址，`SetAddressMode()` 可切换到 SDK 支持的 10 位主机寻址；POLLING、CALLBACK 等等待策略可以走 dma_mgr 的 DMA 后台路径；超时、总线忙、无响应等典型主机故障出现时，驱动按最近一次成功配置重建控制器。
+`HPMI2C` 基于 SDK 的 `hpm_i2c_drv` 实现 LibXR 的 I2C 主机接口，构造时需传入 64 字节对齐的 DMA 暂存缓冲区（如 `alignas(64) static uint8_t i2c3_buf[64];`，构造为 `HPMI2C i2c3(HPM_I2C3, clock_i2c3, i2c3_buf, {100000U});`），经 `dma_mgr` 执行异步 DMA 传输，并在不满足 DMA 条件时回退至 FIFO 中断。默认使用 7 位主机寻址，可通过 `SetAddressMode()` 切换为 10 位主机寻址；遇到超时、总线忙或无响应等主机故障时，驱动按最近一次成功生效的配置重新初始化控制器。
 
-`HPMPWM` 的构造参数在两条代码路径下相同（外设地址、时钟、输出通道索引、比较器索引、极性）：SoC 提供标准 PWM 外设时走 SDK 的 `hpm_pwm_drv`，其余 SoC 走 GPTMR 路径。`SetDutyCycle()` 接受 0.0 到 1.0 的占空比，`SetConfig()` 配置频率。
+`HPMPWM` 的构造参数在两条代码路径下相同（外设地址、时钟、输出通道索引、比较器索引、极性，如 `PWM::Polarity::ACTIVE_HIGH`）：SoC 提供标准 PWM 外设（如 HPM5361）时走 SDK 的 `hpm_pwm_drv` 原生路径（`clock_mot0`），其余 SoC（如 HPM5301）走 GPTMR 回退路径。`SetDutyCycle()` 接受 0.0 到 1.0 的占空比，`SetConfig()` 配置频率。
 
 ## Docker 构建
 
@@ -92,5 +93,5 @@ set(LIBXR_DRIVER hpm)
 
 ```bash
 docker run --rm -v "$PWD:/work" -w /work ghcr.io/xrobot-org/docker-image-hpm:main \
-  bash -c 'pip install xrobot==1.0.1 && xrobot setup && cmake --preset release-flash-xip && cmake --build --preset release-flash-xip'
+  bash -c 'pip install xrobot==1.0.2 && xrobot setup && cmake --preset release-flash-xip && cmake --build --preset release-flash-xip'
 ```

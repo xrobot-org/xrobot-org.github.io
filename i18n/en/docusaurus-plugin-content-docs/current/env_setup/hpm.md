@@ -77,14 +77,15 @@ The drivers in `driver/hpm` are added to the build by the directory's `CMakeList
 - `hpm_gpio.*`: GPIO
 - `hpm_i2c.*`: I2C master
 - `hpm_pwm.*`: PWM
+- `hpm_usb.*`: USB0 device (CDC virtual serial ports)
 - `hpm_timebase.*`: timebase on MCHTMR
-- `hpm_dma.*`: initializes the SDK's dma_mgr once, for the DMA background path of the I2C
+- `hpm_dma.*`: initializes the SDK's dma_mgr once, for the async DMA path of the I2C
 
 The drivers call SDK driver functions only; pin muxing, clocks and the initialization order belong to the project (`init_bsp_pins()`, `board_init()` and the `init_*_clock()` functions), and the LibXR objects are created in `app_main()`. The drivers depend on the SDK's `dma_mgr` component, which the BSPs enable with `CONFIG_DMA_MGR 1`.
 
-`HPMI2C` implements the LibXR I2C master abstraction on top of the SDK's `hpm_i2c_drv`: blocking byte-stream transfers and register/memory-address transfers; 7-bit master addressing by default with `SetAddressMode()` switching to the SDK's 10-bit master addressing; wait strategies such as POLLING and CALLBACK can use the DMA-backed path on dma_mgr; on typical master failures such as a timeout, a busy bus or no response, the driver rebuilds the controller with its most recent successful configuration.
+`HPMI2C` implements the LibXR I2C master interface on top of `hpm_i2c_drv`. It takes a 64-byte-aligned DMA staging buffer (for example `alignas(64) static uint8_t i2c3_buf[64];`, constructed as `HPMI2C i2c3(HPM_I2C3, clock_i2c3, i2c3_buf, {100000U});`) and runs asynchronous transfers through `dma_mgr`, falling back to FIFO interrupts when DMA does not apply. Master addressing defaults to 7-bit and switches to 10-bit through `SetAddressMode()`; after a timeout, busy bus, or missing response, the driver reinitializes the controller with its last valid configuration.
 
-`HPMPWM` takes the same constructor arguments on both code paths (peripheral address, clock, output channel index, comparator index, polarity): SoCs with a standard PWM peripheral go through the SDK's `hpm_pwm_drv`, the others through the GPTMR path. `SetDutyCycle()` accepts a duty cycle of 0.0 to 1.0, and `SetConfig()` sets the frequency.
+`HPMPWM` takes the same constructor arguments on both code paths (peripheral address, clock, output channel index, comparator index, polarity such as `PWM::Polarity::ACTIVE_HIGH`): SoCs with a standard PWM peripheral (such as HPM5361) use the native `hpm_pwm_drv` path (`clock_mot0`), while other SoCs (such as HPM5301) use the GPTMR fallback path. `SetDutyCycle()` accepts a duty cycle of 0.0 to 1.0, and `SetConfig()` sets the frequency.
 
 ## Docker Build
 
@@ -92,5 +93,5 @@ The image `ghcr.io/xrobot-org/docker-image-hpm:main` ships the RISC-V toolchain 
 
 ```bash
 docker run --rm -v "$PWD:/work" -w /work ghcr.io/xrobot-org/docker-image-hpm:main \
-  bash -c 'pip install xrobot==1.0.1 && xrobot setup && cmake --preset release-flash-xip && cmake --build --preset release-flash-xip'
+  bash -c 'pip install xrobot==1.0.2 && xrobot setup && cmake --preset release-flash-xip && cmake --build --preset release-flash-xip'
 ```
