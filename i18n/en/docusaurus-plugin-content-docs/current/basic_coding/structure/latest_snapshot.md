@@ -74,4 +74,4 @@ void ControlStep()
 
 ## Choosing between the structures
 
-With one producer and one consumer where every publication has to be processed, use `SPSCQueue`; when only the latest value matters and intermediate ones may be dropped, use `LatestSnapshot`. With more than one on either side, use `MPMCQueue`.
+With one producer and one consumer where every publication has to be processed, use `SPSCQueue`; when only the latest value matters and intermediate ones may be dropped, use `LatestSnapshot`. When multiple producers or consumers share a small message pool, use [`SlotPool`](./slot_pool.md).

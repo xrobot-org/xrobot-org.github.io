@@ -145,9 +145,9 @@ static constexpr uint32_t PD1_BUSCLK_FREQ = CPUCLK_FREQ;
 #define DMA_CH_UART0_TX_LIBXR_UART_TX 1
 // ...
 
-// DMA buffers. A UART gets 2 x N bytes for its two transmit halves; the receive side
-// runs on byte interrupts. The SPI DMA buffers are split in two halves as well; the
-// I2C driver uses polling, its buffer is the staging area for DMA transfers.
+// A UART gets two N-byte transmit buffers and receives on byte interrupts.
+// SPI has separate RX and TX buffers. I2C can use a DMA buffer for multi-segment
+// writes.
 alignas(size_t) static uint8_t uart0_tx_buf[2 * 128];
 // ...
 alignas(4) static uint8_t i2c0_buf[32];
@@ -177,12 +177,12 @@ extern "C" void app_main(void)
                          sizeof(uart0_tx_buf), 5, 128));
   // ...
 
-  // I2C: polling; the buffer stages DMA transfers.
-  static MSPM0I2C i2c0(MSPM0_I2C_INIT(I2C_0, PD0_BUSCLK_FREQ, i2c0_buf, sizeof(i2c0_buf),
-                       8), {I2C_0_BUS_SPEED_HZ});
+  // I2C: async interrupt; optional staging buffer for multi-segment DMA writes.
+  static MSPM0I2C i2c0(MSPM0_I2C_INIT(I2C_0, PD0_BUSCLK_FREQ, i2c0_buf, sizeof(i2c0_buf)),
+                       {I2C_0_BUS_SPEED_HZ});
   // ...
 
-  // SPI: DMA for transfers longer than the threshold.
+  // SPI uses DMA or FIFO interrupts for transfers above the threshold.
   static MSPM0SPI spi1(MSPM0_SPI_INIT(SPI_1, PD1_BUSCLK_FREQ, DMA_CH_SPI1_RX,
                        DMA_CH_SPI1_TX, spi1_rx_buf, sizeof(spi1_rx_buf), spi1_tx_buf,
                        sizeof(spi1_tx_buf), 3));
@@ -192,8 +192,8 @@ extern "C" void app_main(void)
   static MSPM0PWM pwm_tima1_c1(MSPM0_PWM_CH(PWM_TIMA1, 1));
 
   // Terminal on uart0
-  STDIO::read_ = uart0.read_port_;
-  STDIO::write_ = uart0.write_port_;
+  STDIO::read_ = uart0.Read.Port();
+  STDIO::write_ = uart0.Write.Port();
   static RamFS ramfs("XRobot");
   static Terminal<32, 32, 5, 5> terminal(ramfs);
   static auto terminal_task = Timer::CreateTask(terminal.TaskFun, &terminal, 10);
@@ -275,7 +275,7 @@ The generation requirements of each configuration:
 
 - A UART needs a transmit DMA channel; the receive side runs on byte interrupts by default (`MSPM0_UART_MAIN_INIT`). A UART Extend instance with a receive DMA receives through a circular DMA (`MSPM0_UART_EXTEND_INIT`, the bytes of the receive ring in `rx_dma_buffer_size`), and its receive channel must be a FULL-DMA channel; the receive DMA channel of a UART Main instance is unused and warned about. A UART without transmit DMA makes generation fail.
 - An SPI needs a pair of DMA channels, otherwise generation fails; the receive channel must be triggered by RX (in SysConfig's SPI > DMA Configuration, pick `DL_SPI_DMA_INTERRUPT_RX` as the DMA Event trigger), an RX timeout trigger makes generation fail.
-- An I2C works by polling; its buffer stages DMA transfers.
+- An I2C operates in async interrupt mode, with an optional staging buffer for multi-segment DMA writes.
 
 ---
 
@@ -294,7 +294,7 @@ The settings sections:
 | Section | Keys and defaults | Notes |
 | --- | --- | --- |
 | `UART` | `tx_buffer_size: 128`, `rx_buffer_size: 128`, `tx_queue_size: 5` | A UART Extend instance also has `rx_dma_buffer_size: 128` (even) |
-| `I2C` | `buffer_size: 32`, `dma_enable_min_size: 8` | |
+| `I2C` | `buffer_size: 32` | optional staging buffer for multi-segment DMA writes; the legacy `dma_enable_min_size` key is deprecated and triggers a warning if kept |
 | `SPI` | `tx_buffer_size: 32`, `rx_buffer_size: 32`, `dma_enable_min_size: 3` | |
 | `PWM` | `frequency` (default null) | null calls no `SetConfig`, see [Generated Objects and Naming](#generated-objects-and-naming) |
 | `Terminal` | `read_buff_size: 32`, `max_line_size: 32`, `max_arg_number: 5`, `max_history_number: 5` | template parameters of the terminal, see [Serial Ports and Terminal](../stm32/uart.md) |
@@ -304,7 +304,7 @@ The settings sections:
 The following is the `User/libxr_config.yaml` generated on bsp-mspm0g3507-mini the first time:
 
 ```yaml
-generator: 6.0.1
+generator: 6.0.2
 terminal_source: uart0
 SPI:
   spi1:
@@ -314,10 +314,8 @@ SPI:
 I2C:
   i2c0:
     buffer_size: 32
-    dma_enable_min_size: 8
   i2c1:
     buffer_size: 32
-    dma_enable_min_size: 8
 Terminal:
   read_buff_size: 32
   max_line_size: 32

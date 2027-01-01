@@ -84,6 +84,7 @@ CI builds and runs the automatic tests on Linux in Debug and Release configurati
 cmake -S . -B build -DLIBXR_TEST_BUILD=ON -DLIBXR_DEV_ASSERT_BUILD=ON -DCMAKE_BUILD_TYPE=Debug
 cmake --build build --parallel 8
 ctest --test-dir build --output-on-failure --no-tests=error
+python3 tools/check_architecture.py
 tools/format_cpp_files.sh --check
 tools/format_cmake_files.sh --check
 ```
@@ -144,7 +145,7 @@ The CI of a Module repository calls the shared workflow `module-ci.yml` from the
 
 ### BSPs
 
-The CI of an STM32 BSP calls the shared workflow `bsp-stm32-ci.yml`: it regenerates `User/app_main.cpp` and the other generated files and compares them with the committed versions, checks that text files are stored with LF, runs `xrobot format --check` and `xrobot setup --frozen`, and builds every configuration; see [CI and Firmware Release](../proj_man/ci.md#bsp-ci). Other BSPs run the workflows in their own `.github/workflows/`. The commands to run before submitting a change to an STM32 BSP:
+The CI of STM32, MSPM0, and HPM BSPs calls the platform wrapper workflows `bsp-stm32-ci.yml`, `bsp-mspm0-ci.yml`, and `bsp-hpm-ci.yml` (all delegating to the shared `bsp-ci.yml`): it regenerates `User/app_main.cpp` and the other generated files and compares them with the committed versions, checks that text files are stored with LF, runs `xrobot format --check` and `xrobot setup --frozen`, and builds every configuration; see [CI and Firmware Release](../proj_man/ci.md#bsp-ci). Other BSPs run the workflows in their own `.github/workflows/`. The commands to run before submitting a change:
 
 ```bash
 xrobot format --check

@@ -44,8 +44,9 @@ Python repositories:
 
 LibXR:
 
-- `test/automatic/` follows the interface under test: the source path without its extension is the test directory, for example `src/core/libxr_pipe.hpp` belongs to `automatic/core/libxr_pipe/`. Tests that need a particular system or peripheral go to `test/manual/`.
-- Results are checked with `TEST_ASSERT`; a new test lists its source in `automatic/CMakeLists.txt` and is called from `main.cpp` or an existing entry. See the repository's [test/README.md](https://github.com/xrobot-org/libxr/blob/master/test/README.md).
+- `test/` is organized into flat domain directories by test subject: `core/`, `structure/`, `system/`, `utils/`, `middleware/`, `driver/`, `usb/`, `debug/`, `config/`, `support/`, and `manual/` (physical peripherals and target RTOS manual tests).
+- Ordinary automatic tests are grouped into five executables: `xr_test_core`, `xr_test_driver`, `xr_test_middleware`, `xr_test_usb`, and `xr_test_debug`, with case tables declared in `support/main_core.cpp` and each domain directory's `main.cpp`. Standalone or long-running cases are registered as named CTests via `--direct-case`, and `xr_test_terminal` runs the `terminal` group via `--group terminal`; filter locally with `--case`, `--exclude-case`, `--group`, and `--exclude-group`.
+- Results are checked with `TEST_ASSERT`; a new test lists its source explicitly in `test/CMakeLists.txt` and registers with `LibXRTest::Case<Fn>(group, name, opts)` in the corresponding runner table. See the repository's [test/README.md](https://github.com/xrobot-org/libxr/blob/master/test/README.md).
 
 ## Comments
 
@@ -64,7 +65,7 @@ LibXR:
 
 ## Targeted Verification
 
-- Adding or substantially changing a cross-context concurrency algorithm requires a bounded exhaustive check or model check (GenMC, TLC, SPIN, CBMC, or a narrowed-bit-width script by property), documenting code-to-model mapping, bounds, and an intentionally broken negative control; confirmed counterexamples become `test/automatic/` tests. Callers of existing primitives reuse the primitive's existing tests.
+- Adding or substantially changing a cross-context concurrency algorithm requires a bounded exhaustive check or model check (GenMC, TLC, SPIN, CBMC, or a narrowed-bit-width script by property), documenting code-to-model mapping, bounds, and an intentionally broken negative control; confirmed counterexamples become tests in the matching domain directory under `test/`. Callers of existing primitives reuse the primitive's existing tests.
 - Changes to state machines with timeout, cancellation, reentry, or recovery branches (such as USB endpoints or async ports) document the affected transitions and add `ctest` cases injecting close or reconfigure events mid-operation, using an independent reference model when needed.
 - Changes to strong IRQ handlers, `--wrap` hooks, or `-fno-lto` shims inspect final ELF and `.map` files to verify object linkage, interrupt vector resolution, and runtime helper resolution (comparing LTO and non-LTO builds where both exist).
 - Changes adding globals, file-scope statics, or `inline` variables check `.init_array`, local-static init, and `atexit` registrations. Template splits or hot-path changes aimed at Flash size compare linked `.text`, `.rodata`, `.data` (Flash and RAM), and `.bss` on the same toolchain and flags, inspecting call-site disassembly when virtual dispatch or inlining bounds change.

@@ -6,11 +6,11 @@ sidebar_position: 2
 
 # UART (Universal Asynchronous Receiver-Transmitter)
 
-`LibXR::UART` provides an abstract base class for general asynchronous serial communication. It supports configuration of baud rate, data bits, stop bits, and parity, and encapsulates unified read/write interfaces for easy cross-platform adaptation.
+`LibXR::UART` provides an abstract base class for asynchronous serial communication. It supports configuring baud rate, data bits, stop bits, and parity, and exposes unified operation handles for cross-platform reuse.
 
 ## Interface Overview
 
-### Enum Type
+### Enumeration
 
 ```cpp
 enum class Parity : uint8_t {
@@ -26,12 +26,12 @@ enum class Parity : uint8_t {
 struct Configuration {
   uint32_t baudrate;  // Baud rate
   Parity parity;      // Parity mode
-  uint8_t data_bits;  // Valid data bits; for byte-wise RX only the low data_bits bits are valid
-  uint8_t stop_bits;  // Stop bit length
+  uint8_t data_bits;  // Valid data bits; for byte-wise RX, only low data_bits are valid
+  uint8_t stop_bits;  // Number of stop bits
 };
 ```
 
-### Construction and Configuration
+### Constructor and Configuration
 
 ```cpp
 template <typename ReadPortType = ReadPort, typename WritePortType = WritePort>
@@ -40,39 +40,86 @@ UART(ReadPortType* read_port, WritePortType* write_port);
 virtual ErrorCode SetConfig(Configuration config, bool in_isr = false) = 0;
 ```
 
-The constructor takes read/write port pointers (derived types of `ReadPort` / `WritePort` are allowed). Internally it stores:
+The constructor accepts read and write port pointers (including types derived from `ReadPort` / `WritePort`). The class exposes two fixed operation handles:
 
-- `ReadPort* read_port_`
-- `WritePort* write_port_`
+- `Fixed<Detail::UARTReadOp> Read`: async read operation handle; access the underlying `ReadPort*` via `.Read.Port()`;
+- `Fixed<Detail::UARTWriteOp> Write`: async write operation handle; access the underlying `WritePort*` via `.Write.Port()`.
 
-When the configuration takes effect and from which contexts `SetConfig()` may be called depend on the backend.
+Both `Read` and `Write` also forward `operator->()` directly to the underlying port. Application timing and allowed call contexts for `SetConfig()` are defined by each backend.
 
-### Data Transmission Interfaces
+### Data Transfer Interfaces
+
+The call signatures of `UARTReadOp` and `UARTWriteOp` are:
 
 ```cpp
-template <typename OperationType>
-ErrorCode Write(ConstRawData data, OperationType&& op, bool in_isr = false);
+// UARTReadOp
+AsyncRequest operator()(RawData data, Callback<ErrorCode> done = {},
+                        bool in_isr = false) const;
 
-template <typename OperationType>
-ErrorCode Read(RawData data, OperationType&& op, bool in_isr = false);
+// UARTWriteOp
+ErrorCode operator()(ConstRawData data, Callback<ErrorCode> done = {},
+                     bool in_isr = false) const;
 ```
 
-`Write` and `Read` interfaces are based on the unified `Port + Operation` abstraction, supporting blocking, callback, and polling models. They are suitable for both main loop and asynchronous environments.
+- Asynchronous calls accept an optional `Callback<ErrorCode>` and an `in_isr` flag;
+- `Read()` returns an `AsyncRequest` handle that can be cancelled while pending;
+- `Write()` returns an `ErrorCode` admission status and preserves ordered FIFO semantics;
+- Synchronous waiting is composed by wrapping `uart.Read` or `uart.Write` with `MakeSync`.
 
-- `op` must be a named `WriteOperation` / `ReadOperation` object (or a derived type); a temporary does not compile. The port copies `op`; the callback, polling status, or semaphore it refers to must stay valid until completion (until the call returns for BLOCK).
-- `in_isr` indicates whether the call happens in ISR context (forwarded to the port `operator()`).
+```cpp
+uint8_t tx_buf[] = "hello";
+uint8_t rx_buf[16]{};
 
-Completion modes and return values are described in [IO Read/Write Abstraction](../core/core-rw.md), [Operation Model](../core/core-op.md), and [BLOCK Timeout and Completion Handoff](../../adv_coding/driver/block_timeout_semantics.md); backend implementation is covered in [UART Driver Design](../../adv_coding/driver/uart_driver.md).
+// Asynchronous callback
+auto on_done = LibXR::Callback<LibXR::ErrorCode>::Create(
+    [](bool in_isr, LibXR::ErrorCode ans) {
+      UNUSED(in_isr);
+      UNUSED(ans);
+    });
+uart.Write(LibXR::ConstRawData{tx_buf, sizeof(tx_buf) - 1}, on_done);
+auto req = uart.Read(LibXR::RawData{rx_buf, sizeof(rx_buf)}, on_done);
+
+// Synchronous wait via MakeSync (requires #include <chrono>)
+auto sync_write = LibXR::MakeSync(uart.Write, std::chrono::milliseconds{100});
+auto sync_read = LibXR::MakeSync(uart.Read, std::chrono::milliseconds{100});
+LibXR::ErrorCode tx_err = sync_write(LibXR::ConstRawData{tx_buf, sizeof(tx_buf) - 1});
+LibXR::ErrorCode rx_err = sync_read(LibXR::RawData{rx_buf, sizeof(rx_buf)});
+```
+
+See [IO Read/Write Abstraction](../core/core-rw.md), [Async and Sync Operation Model](../core/core-op.md), and [BLOCK Timeout and Completion Handoff](../../adv_coding/driver/block_timeout_semantics.md) for completion rules and return codes, and [UART Driver Design](../../adv_coding/driver/uart_driver.md) for backend details.
+
+## Platform Constructor Parameters
+
+### STM32UART
+
+```cpp
+STM32UART(UART_HandleTypeDef* uart_handle, RawData dma_buff_rx, RawData dma_buff_tx,
+          uint32_t tx_queue_size = 5, size_t rx_queue_size = 0);
+```
+
+- `tx_queue_size`: TX request queue capacity (default `5`), must be positive when TX is enabled;
+- `rx_queue_size`: RX software queue capacity in bytes (default `0`). Passing `0` defaults to `dma_buff_rx.size_`.
+
+### MSPM0UART
+
+```cpp
+MSPM0UART(Resources res, RawData tx_dma_storage, RawData rx_dma_storage,
+          uint32_t tx_queue_size = 5U, uint32_t rx_queue_capacity = 128U,
+          UART::Configuration config = {115200, UART::Parity::NO_PARITY, 8U, 1U},
+          uint32_t irq_priority = 1U);
+```
+
+- `irq_priority`: UART interrupt priority (default `1U`). Must satisfy `>= 1U` and `< (1U << __NVIC_PRIO_BITS)`, below SysTick timebase priority `0`. The constructor overrides the interrupt and priority settings generated by SysConfig for the instance.
 
 ## Notes
 
 - `UART::Parity` supports `NO_PARITY`, `EVEN`, and `ODD`.
-- `stop_bits` is a `uint8_t` stop-bit count; the accepted values depend on the backend.
-- The `UART` base class stores `read_port_` / `write_port_` pointers and forwards `Read()` / `Write()`; the port objects are created and managed by the caller or the platform implementation.
+- `stop_bits` is a `uint8_t` count of stop bits; accepted values depend on each backend.
+- `UART` stores `Read` and `Write` operation handles and exposes the underlying `ReadPort*` / `WritePort*` via `.Read.Port()` / `.Write.Port()`. Port objects are created and owned by the caller or platform backend.
 
 ## Feature Summary
 
-- Full configuration support for baud rate, data bits, stop bits, and parity;  
-- Unified read/write interfaces supporting multiple I/O operation models;  
-- Platform-independent, facilitating cross-platform adaptation and abstraction;  
-- Typically implemented using underlying hardware drivers for TX/RX logic, with users not needing to handle subclass details.
+- Complete configuration for baud rate, data bits, stop bits, and parity;
+- Unified async/sync model built on `Callback<ErrorCode>`, `AsyncRequest`, and `MakeSync`;
+- Platform-independent interface for cross-platform reuse;
+- Hardware-specific transfer logic stays encapsulated inside each backend.

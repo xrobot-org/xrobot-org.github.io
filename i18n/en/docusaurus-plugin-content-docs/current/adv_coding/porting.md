@@ -35,7 +35,7 @@ Every existing system-layer directory contains the following files:
 
 A `PlatformInit()` that takes parameters stores them in `Timer::priority_` and `Timer::stack_depth_` and then performs the initialization the platform needs; the FreeRTOS and ThreadX implementations first check with `Timebase::IsReady()` that the timebase has been constructed. The signatures and behavior per backend are in [Platform initialization](../basic_coding/system/README.md#platform-initialization).
 
-A system layer without threads differs in two places. First, its `CMakeLists.txt` defines the public macro `LIBXR_NOT_SUPPORT_MUTI_THREAD=1`; `Timer` and `ASync` then create no threads, and `Thread::Create()` calls the thread function directly in the current context (see [Thread](../basic_coding/system/thread.md)). The full `system/none/CMakeLists.txt`:
+A system layer without threads differs in two places. First, its `CMakeLists.txt` defines the public macro `LIBXR_NOT_SUPPORT_MUTI_THREAD=1`; `Timer` then creates no management thread, and `Thread::Create()` calls the thread function directly in the current context (see [Thread](../basic_coding/system/thread.md)). The full `system/none/CMakeLists.txt`:
 
 ```cmake
 file(

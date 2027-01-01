@@ -8,13 +8,15 @@ sidebar_position: 5
 
 This chapter summarizes LibXR's abstract interfaces for common hardware peripherals.
 
-LibXR device interfaces share these properties:
+LibXR device interfaces share the following characteristics:
 
-- Abstract classes use unified naming and behavior; platform differences live in the backends.
-- Transfers describe completion with an `Operation` (blocking, callback, or polling): UART transfers go through `ReadPort` / `WritePort` queues, while each I2C or SPI transfer takes a `ReadOperation` / `WriteOperation` directly; backends may complete them from interrupts or DMA.
-- Interface parameters and configuration structures are strongly typed.
-- They depend on C++20 and the LibXR core API and run on bare metal and RTOSes.
-- Each peripheral is implemented according to platform capabilities, including shared resources such as shared buses.
+- Abstract classes standardize naming and behavior while each backend handles platform differences;
+- Asynchronous data transfers notify completion via `Callback<ErrorCode>` and return an `AsyncRequest` handle for pending-window cancellation; synchronous waiting is composed with `MakeSync`;
+- UART exposes `Fixed<Detail::UARTReadOp> Read` and `Fixed<Detail::UARTWriteOp> Write` handles over `ReadPort` / `WritePort` queues;
+- Shared buses (`I2C`, `SPI`) inherit from `LibXR::Bus` and register lightweight device handles (`I2CDevice`, `SPIDevice`) via `RegisterDevice()` during initialization so concurrent requests are serialized by the bus;
+- Interface parameters and configuration structures are strongly typed;
+- Depends on C++20 and LibXR core APIs, usable on both bare-metal and RTOS targets;
+- Each peripheral is trimmed according to platform capabilities and can share system resources (such as shared buses).
 
 ## Contents
 
@@ -23,28 +25,30 @@ LibXR device interfaces share these properties:
 - [I2C (I2C Bus)](./i2c.md)
 - [SPI (SPI Interface)](./spi.md)
 - [CAN / FDCAN (Controller Area Network)](./can.md)
-- [ADC (Analog-to-Digital Conversion)](./adc.md)
-- [DAC (Digital-to-Analog Conversion)](./dac.md)
-- [PWM (Pulse-Width Modulation)](./pwm.md)
-- [Flash (Flash Interface)](./flash.md)
+- [ADC (Analog-to-Digital Converter)](./adc.md)
+- [DAC (Digital-to-Analog Converter)](./dac.md)
+- [PWM (Pulse Width Modulation)](./pwm.md)
+- [Flash (Flash Memory Interface)](./flash.md)
 - [Power (Power Management)](./power.md)
-- [Timebase (Time Base)](./timebase.md)
-- [Watchdog (Watchdog Timer)](./watchdog.md)
-- [USB (Universal Serial Bus)](./usb.md)
-- [Network and Wi-Fi](./network.md)
+- [Timebase](./timebase.md)
+- [Watchdog](./watchdog.md)
+- [USB (USB Device)](./usb.md)
+- [Network Interfaces and Wi-Fi](./network.md)
+- [Hardware Unique Identifier (HardwareID)](./hardware_id.md)
 - [Debug Interfaces (SWD / JTAG)](../../debug/README.md)
 
-## Interface structure
+## Interface Components
 
-Many peripheral abstraction classes include some of the following building blocks, but not every driver exposes the full set:
+Many peripheral base classes include a subset of the following common building blocks, matching their hardware and transaction models:
 
-- a `Configuration` structure and a matching `SetConfig()` interface
-- `Read()` / `Write()` style data-transfer interfaces where the peripheral is stream- or transaction-oriented
-- control interfaces such as `Enable()` / `Disable()` when the hardware model requires them
-- callback registration for event-driven paths such as interrupts or asynchronous completions
+- A `Configuration` struct and corresponding `SetConfig()` method
+- `Read` / `Write` async operation handles or `Read()` / `Write()` methods for streaming or transactional I/O
+- `Enable()` / `Disable()` control methods where the hardware model requires them
+- `Callback<ErrorCode>` parameters for interrupt-driven or asynchronous completion
+- `I2CDevice` / `SPIDevice` handles registered via `RegisterDevice()` and exclusive `BusLock` / `BusLockGuard` locking on shared buses
 
-For `Read()` / `Write()` that go through `ReadPort` / `WritePort`, as on UART, when the call returns, what each return code means and how long buffers must stay valid are described in [IO Read/Write Abstraction](../core/core-rw.md); SPI and I2C transfers are described in the "Behavior" section of their pages.
+For UART and other `ReadPort` / `WritePort`-backed channels, see [IO Read/Write Abstraction](../core/core-rw.md) for return timing, status codes, and buffer lifetime rules. For SPI and I2C transfer and scheduling rules, see the Behavior section on each page.
 
-`ADC`, `DAC`, `PowerManager`, `Timebase`, and `Flash` expose only the few calls their devices need.
+`ADC`, `DAC`, `PowerManager`, `Timebase`, `Flash`, and `HardwareID` expose only the minimal interfaces required by their hardware.
 
-Upper-layer code calls the interface through a base-class pointer or reference, so the same code works with `STM32UART`, `ESP32UART`, `LinuxUART`, and other backends.
+Upper-layer code calls through base-class pointers, references, or device handles, allowing the same code to run on `STM32UART`, `ESP32UART`, `LinuxUART`, and other backends.

@@ -31,7 +31,7 @@ static auto& adc3_adc_channel_8 = adc3.GetChannel(0);
 UNUSED(adc3_adc_channel_8);
 ```
 
-轮询模式下会识别所有开启的通道，DMA模式下只会识别配置了Rank的通道。DMA模式下通道引用按Rank排列，`GetChannel(i)` 对应第 i+1 个Rank；同一通道配置在多个Rank时，之后的引用名带上Rank后缀，例如 `adc3_adc_channel_8_rank12`。开启 XRobot 集成（`--xrobot`）时，每个通道引用以同名注册为 `LibXR::ADC`。
+轮询模式下会识别所有开启的通道，DMA模式下只会识别配置了Rank的通道。DMA模式下通道引用按Rank排列，`GetChannel(i)` 对应第 i+1 个Rank；同一通道配置在多个Rank时，之后的引用名带上Rank后缀，例如 `adc3_adc_channel_8_rank12`。仅启用注入转换（InjectedOnly）或未配置任何常规转换通道的 ADC 不会生成 `STM32ADC` 对象，`libxr gen` 记录警告并在 `app_main.cpp` 的 ADC 节输出说明。开启 XRobot 集成（`--xrobot`）时，每个通道引用以同名注册为 `LibXR::ADC`。
 
 `STM32ADC` 包含多个通道对象，每个通道对象派生自 `LibXR::ADC`，由 `GetChannel(i)` 取得。
 

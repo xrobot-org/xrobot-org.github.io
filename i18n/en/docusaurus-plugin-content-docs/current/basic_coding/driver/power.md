@@ -4,52 +4,77 @@ title: Power Management
 sidebar_position: 10
 ---
 
-# Power (Power Management)
+# Power Management
 
-`LibXR::PowerManager` provides a unified interface for power management, suitable for implementing system reset, shutdown, or entering low-power modes. It is intended for implementation by platform or power control drivers.
+`LibXR::PowerManager` provides a unified interface for system reset, shutdown, jumping to a bootloader, and jumping to an application entry address.
+
+## External Override Hooks
+
+```cpp
+extern "C" {
+  // Optional strong bootloader hook (falls back to Reset() if it returns)
+  void libxr_jump_to_bootloader(void);
+
+  // Optional strong application jump hook (noexcept; 0 = OK, non-zero = reject without reset)
+  int libxr_jump_to_app(std::uintptr_t addr);
+}
+```
+
+On ELF targets (GCC/Clang), a BSP can strongly define these C symbols to override the built-in jump logic. If placed in a static archive (`.a`), pull them in with `-Wl,-u`; shared builds must export the symbols.
 
 ## Interface Definition
 
 ```cpp
 class PowerManager {
-public:
+ public:
   PowerManager() = default;
+  explicit PowerManager(std::uintptr_t app_addr);
   virtual ~PowerManager() = default;
 
-  // System reset operation (to be implemented by subclass)
   virtual void Reset() = 0;
-
-  // System shutdown operation (to be implemented by subclass)
   virtual void Shutdown() = 0;
 
-  // Jump to bootloader (falls back to Reset by default)
-  virtual void JumpToBootloader() { Reset(); }
+  // Fixed dispatch: external hook -> platform EnterBootloader() -> fallback Reset()
+  virtual void JumpToBootloader() final;
 
-  // Register the power command in the RamFS root
+  // Jump to an application at the given non-zero address
+  ErrorCode JumpToApp(std::uintptr_t addr);
+
+  // Configured application entry address (0 when unset)
+  std::uintptr_t GetAppAddress() const;
+
+  // Capability queries
+  bool HasBootloader() const;
+  bool HasApp() const;
+
+  // Register the power command in RamFS root
   void RegisterCommand(RamFS& ramfs);
 
-  // Read the pin once and enter the bootloader when it reads level
+  // Read pin once; jump to bootloader only if HasBootloader() is true and level matches
   void CheckBootloaderPin(GPIO& pin, bool level);
+
+ protected:
+  virtual void EnterBootloader();
+  virtual bool HasPlatformBootloader() const;
+  virtual ErrorCode EnterApp(std::uintptr_t addr);
+  virtual bool HasPlatformJumpToApp() const;
 };
 ```
 
-## Usage Notes
+## Usage
 
-- `Reset()` can be used to perform a soft reset, restart the system, etc.;
-- `Shutdown()` is used for power-off, entering sleep, or other low-power control;
-- `JumpToBootloader()` falls back to `Reset()` by default, and platform implementations may replace it with a real bootloader jump;
-- `RegisterCommand(ramfs)` registers the `power` command in the RamFS root (see [In-Memory File System](../middleware/ramfs.md)): in the terminal, `power reset`, `power shutdown` and `power bootloader` call the three methods above, while a missing or unknown argument prints the usage and returns -1. The command file is allocated on the first registration and is not freed afterwards, so one object is registered once;
-- `CheckBootloaderPin(pin, level)` reads the pin once and calls `JumpToBootloader()` when it reads `level`, otherwise it returns; called once early during initialization, it enters the bootloader when the key on that pin is held through a reset, while the pin stays with the application at run time. The input direction and pull of the pin come from the project configuration and are left unchanged; a floating pin may trigger by accident;
-- Can be applied in scenarios such as power button handling, remote commands, low battery strategies, etc.;
-- The specific behavior is implemented by the platform, while the interface remains consistent to facilitate portability and abstraction.
+- `JumpToBootloader()` is `final`: it invokes `libxr_jump_to_bootloader()` first (calling `Reset()` if the hook returns); otherwise it calls `EnterBootloader()` only when `HasPlatformBootloader()` is `true`, falling back to `Reset()`.
+- `JumpToApp(std::uintptr_t addr)`: returns `ErrorCode::ARG_ERR` when `addr == 0`; when `libxr_jump_to_app` is defined, maps `0 -> ErrorCode::OK` and non-zero -> `ErrorCode::FAILED`; otherwise calls `EnterApp(addr)` if `HasPlatformJumpToApp()` is `true`, or returns `ErrorCode::NOT_SUPPORT`.
+- `HasBootloader()` returns `true` when an external hook or `HasPlatformBootloader()` is available.
+- `HasApp()` returns `true` when `app_addr` is non-zero and an external hook or `HasPlatformJumpToApp()` is available.
+- `RegisterCommand(ramfs)` mounts the `power` command in the RamFS root directory (see [RamFS](../middleware/ramfs.md)): `power reset` and `power shutdown` are always available, while `power bootloader` is enabled only when `HasBootloader()` is `true` and `power app` is enabled only when `HasApp()` is `true`. The command file is allocated once and never freed; register once per object.
+- `CheckBootloaderPin(pin, level)` calls `JumpToBootloader()` only when `HasBootloader()` is `true` and `pin.Read() == level`. The BSP must prevent cross-reset re-entry.
 
 ## Platform Implementations
 
-In the MSPM0 `MSPM0PowerManager`, `Reset()` triggers the boot configuration routine, resets most of the core logic and power-cycles the SRAM, so the device restarts from Flash like a fresh power-up; `Shutdown()` enters the SHUTDOWN mode, woken up by NRST, SWD activity or a wake-up capable IO, and leaving SHUTDOWN triggers a BOR, so waking up is equivalent to a reset; `JumpToBootloader()` resets into the ROM BSL and, following the SDK example, clears the SRAM data and ECC codes before the reset to work around `BSL_ERR_01`. The MSPM0 ROM BSL runs over the serial port, so firmware can be flashed over that port after `power bootloader`.
-
-In the HPM `HPMPowerManager`, `Reset()` enables the PPOR software reset source and then issues the reset; `Shutdown()` sets the turn-off counter and waits for the power down on SoCs with a PDGO, woken up by the RESETN pin, and falls back to disabling interrupts and executing WFI on SoCs without one; `JumpToBootloader()` disables the interrupts and calls the ROM API to enter the ROM ISP, with the peripheral auto-detected by the ROM; the call does not return normally, and a return resets the device. The ROM ISP over USB did not enumerate on the HPM5301 and HPM5361.
+- `MSPM0PowerManager`: overrides `HasPlatformBootloader()` to return `true`; `Reset()` triggers a boot-configuration reset; `Shutdown()` enters SHUTDOWN mode (reconfigure pins before constructing the manager after wakeup so the IO latch is released); `EnterBootloader()` clears SRAM data and ECC bits before resetting into ROM BSL.
+- `HPMPowerManager`: `Reset()` resets via PPOR; `Shutdown()` configures power-down countdown on PDGO-equipped SoCs or falls back to disabling interrupts and `WFI`; `EnterBootloader()` enters ROM ISP and is also exposed via `EnterRomBootloader()`. On `HPM5301`/`HPM5361`, `HasPlatformBootloader()` defaults to `false`, so `JumpToBootloader()` falls back to `Reset()` unless an external hook is provided.
 
 ## Notes
 
-- `PowerManager` exposes three platform calls, `Reset()`, `Shutdown()` and `JumpToBootloader()`, and two general calls implemented by the base class, `RegisterCommand()` and `CheckBootloaderPin()`.
-- State queries, event callbacks, and low-power levels are left to concrete platform implementations or upper-layer code.
+- Platform subclasses advertise built-in capabilities by overriding `EnterBootloader()`, `HasPlatformBootloader()`, `EnterApp()`, and `HasPlatformJumpToApp()`. Rebuild subclasses when upgrading across base-class layout or vtable changes.

@@ -6,75 +6,68 @@ sidebar_position: 1
 
 # I/O Completion Semantics and Port State Machines
 
-For the basic APIs, see [I/O Read/Write Abstraction](/docs/basic_coding/core/core-rw) and
-[Operation Model](/docs/basic_coding/core/core-op). This page describes the state machines of
-`ReadPort` and `WritePort`, the interface between a driver backend and a port, and when read and
-write requests complete.
+For the basic APIs, see [IO Read/Write Abstraction](/docs/basic_coding/core/core-rw) and [Async Requests and Sync Wrappers](/docs/basic_coding/core/core-op). This page explains the `ReadPort` and `WritePort` state machines, `AsyncRequest` generation-checked cancellation, `MakeSync` synchronization cores, and the interface between driver backends and ports.
 
-## 1. Division of work
+## 1. Three-Layer Division
 
-A read or write involves three parts:
+Each read or write involves three cooperating parts:
 
-- `Operation` describes how the caller is notified on completion: run a callback, post a semaphore,
-  store a polling status, or send no notification.
-- `ReadPort` / `WritePort` own the byte queue and the request state. They admit requests, decide
-  completion, and hand off between timeout and completion.
-- The driver backend (the backend below) produces and consumes bytes through short-lived interfaces
-  provided by the port: `ReadQueue` to write received bytes, `WriteQueue` to take bytes for sending.
+- `ReadPort` / `WritePort` own the SPSC byte queue and request state, expose an asynchronous `Callback<ErrorCode>` interface, admit requests, decide completion, and handle generation-checked software cancellation on `ReadPort`.
+- `MakeSync` (`SyncCore` / `SyncOrderedCore`) lives outside the ports and provides blocking waits, finite timeouts, cancel-on-timeout, or detach-on-timeout draining in task context.
+- The driver backend produces and consumes bytes through short-lived port interfaces: `ReadQueue` to enqueue received bytes and `WriteQueue` to consume bytes for transmission.
 
-`WritePort` tells the backend that new data is available through `WriteFun`
-(`void(WritePort& port, bool in_isr)`). The function has no return value and only reports progress;
-the port settles the result of a request when the backend takes its data. On the read side, the
-backend writes received data into the queue as it arrives.
+`WritePort` notifies the backend of new data through `WriteFun` (`void(WritePort& port, bool in_isr)`). It returns no value and only signals progress; request results are settled when the backend consumes the bytes. On the read side, the backend pushes received data into the queue as it arrives.
 
-## 2. `Operation` and `BLOCK`
+## 2. `AsyncRequest` and `MakeSync` Sync Cores
 
-`Operation` holds only the notification mode and the matching borrowed pointer (callback, semaphore
-with timeout, or polling status). A write request's `Operation` is stored together with the request
-length in an SPSC queue, so `operation.hpp` uses `static_assert` to require that it is trivially
-copyable and trivially destructible. Request lifetime, waiter ownership, and timeout handoff are
-managed by the port's state word.
+### 2.1 `AsyncRequest` Receipts and Generation-Checked Cancel
 
-In `BLOCK` mode, `UpdateStatus()` only posts the semaphore and carries no result. The port writes the
-result into its own `block_result_` before posting, and the waiter reads it after waking. The timeout
-given to `Operation(sem, timeout)` is a relative duration passed unchanged to `Semaphore::Wait`; the
-default is `UINT32_MAX`.
+`AsyncRequest` (`src/core/rw/async_request.hpp`) occupies 8 bytes on ARM32 (`void* target_` and `uint32_t word_`) and is statically asserted to be trivially copyable and trivially destructible:
 
-A semaphore serves one `BLOCK` call at a time, until that call returns. The port treats a successful
-`Wait` as completion of the request and reads `block_result_`. A semaphore used for `BLOCK`
-therefore starts at 0 (the default of the `Semaphore` constructor) and is not shared with other
-calls: an extra count in the semaphore makes `Wait` return at once, and the port handles it as the
-completion of the current request.
+- `target_ == nullptr` denotes an inert receipt (rejected submission, default-constructed, or completed inline): the low byte of `word_` stores `ErrorCode`, and `Cancel()` is a no-op.
+- `target_ != nullptr` denotes an accepted request parked in `PENDING`: `SubmitResult()` always returns `ErrorCode::OK`, the top 4 bits of `word_` encode `Kind` (`READ_PORT = 0`, `EXTERNAL = 1`), and the low 28 bits encode a nonzero generation ticket (`1..0x0FFFFFFF`).
+- External cancel domains register a dispatch function via `AsyncRequest::RegisterExternalCancel`, keeping `src/core` free of `src/driver` dependencies.
+
+### 2.2 `SyncCore` (Cancellable Operations)
+
+`SyncCoreBase` (`src/core/rw/make_sync.hpp` / `make_sync.cpp`) holds `Semaphore sem_{0}`, `std::atomic<uint32_t> phase_` (`SUBMITTING`, `WAITING`, `COMPLETED`), and `ErrorCode result_`:
+
+1. `BeginSubmit(timeout_ms)` sets `phase_` to `SUBMITTING` and captures the start timestamp `begin_ms` for positive finite timeouts when `Timebase::IsReady()`.
+2. The wrapper submits the underlying async operation with `core_.Done()` as the completion callback, obtaining `AsyncRequest req`.
+3. `FinishSubmit(req, timeout_ms, begin_ms)`:
+   - If `!req.Ok()`, returns `req.SubmitResult()` immediately.
+   - Moves `phase_` from `SUBMITTING` to `WAITING` via CAS; if the CAS fails, the completion callback already moved `phase_` to `COMPLETED`, so it returns `result_`.
+   - For infinite wait, calls `WaitClaimedNotification(sem_)`.
+   - For finite timeout, computes `remaining_ms` (deducting elapsed submit-to-park time with wrap-safe 32-bit unsigned subtraction) and calls `sem_.Wait(remaining_ms)`. On `ErrorCode::TIMEOUT`, it calls `req.Cancel(CancelReason::TIMEOUT, false)` and then calls `WaitClaimedNotification(sem_)` until either completion or cancellation runs `NotifyComplete()` and posts `sem_`.
+
+### 2.3 `SyncOrderedCore` (Ordered FIFO Write Detach-on-Timeout)
+
+`WritePort` and `UARTWriteOp` declare `IS_ORDERED_WRITE = true`, selecting `SyncOrderedCore`. Its `std::atomic<uint32_t> state_` packs `pending_count` in bits 1..31 and `waiting_bit` in bit 0:
+
+1. `TryPrepareSubmit(timeout_ms, out_begin_ms)` increments `pending_count` (adds `2U` to `state_`) when below the limit and captures the timeout origin.
+2. If admission fails (for example `FULL` or `BUSY`), `FinishSubmit` calls `RollbackSubmit()` and returns the admission error.
+3. On admission, if `pending_count` has already reached zero, it returns `result_`; otherwise it sets `waiting_bit` with CAS and waits on `sem_`.
+4. If `sem_.Wait(remaining_ms)` returns `ErrorCode::TIMEOUT`:
+   - If completion already cleared `waiting_bit` and posted `sem_`, the caller drains that permit via `WaitClaimedNotification(sem_)` and returns the actual `result_`.
+   - Otherwise it clears `waiting_bit` via CAS and returns `ErrorCode::TIMEOUT`. The admitted write remains queued; when the late completion runs with `pending_count == 1` and `waiting_bit == 0`, it clears `state_` without posting `sem_`.
+
+Because a late completion callback still accesses `SyncOrderedCore` through `CallbackBlockHeader`, a `MakeSync` wrapper that can time out must live in member or `static` storage.
 
 ## 3. `ReadPort`
 
-### 3.1 Backend interface
+### 3.1 Backend Interface
 
-`ReadPort(buffer_size = 128)` allocates an SPSC byte queue whose only producer is the backend; the
-backend serializes its receive entry points, such as a DMA interrupt, a UART interrupt, or an I/O
-thread. With `buffer_size` 0 the port allocates no queue, and a `Pipe` binds its shared queue at
-construction.
+`ReadPort(buffer_size = 128U)` allocates an SPSC byte queue whose sole producer is the backend; multiple receive entry points (DMA ISR, UART ISR, I/O thread) are serialized by the backend. When `buffer_size == 0`, no queue is allocated and `Pipe` binds its shared queue at construction.
 
-For each receive, the backend:
+For each receive event, the backend:
 
-1. Calls `GetReadQueue(in_isr)` to obtain a `ReadQueue`, a short-lived object that cannot be copied
-   or moved.
-2. Writes bytes with `PushBatch(data, size)` or `PushWithWriter(limit, writer)`, using only one of
-   the two on one `ReadQueue`. `PushBatch` writes everything and returns `OK` when there is room, and
-   returns `FULL` without a partial write otherwise. `PushWithWriter` passes up to two FIFO-ordered
-   free spans to a callback, which returns the number of bytes it wrote. `EmptySize()` and
-   `Capacity()` help decide the amount beforehand.
-3. Calls `Publish()` once. The call is required even when no bytes were written; destroying a
-   `ReadQueue` does not publish, and a development-build assertion catches a missing call.
+1. Calls `GetReadQueue(in_isr)` to obtain a short-lived, non-copyable, non-movable `ReadQueue`.
+2. Calls either `PushBatch(data, size)` or `PushWithWriter(limit, writer)`, using only one method per `ReadQueue`. `PushBatch` writes all bytes and returns `OK` or returns `FULL` with no partial write. `PushWithWriter` offers up to two FIFO-ordered free spans to a callback that returns the number of written bytes. `EmptySize()` and `Capacity()` help size the write.
+3. Calls `Publish()` once, even if zero bytes were written. Destruction does not publish, and development builds assert if `Publish()` was omitted.
 
-When bytes were written, `Publish()` drives the pending read using the `in_isr` given to
-`GetReadQueue`. The read may complete inside `Publish()`, and the completion callback of a
-non-`BLOCK` read runs there inline.
+When bytes were written, `Publish()` drives any pending read using the `in_isr` captured by `GetReadQueue`. The read may complete inline inside `Publish()`, invoking its completion callback there.
 
-The following excerpt is from `STM32UART::HandleRxData` in `driver/st/stm32_uart.cpp`. Receive DMA
-runs continuously in circular mode; the backend derives the new bytes from the difference between
-the DMA write position and the previous position, writes as many as the queue has room for, and
-drops the rest:
+The following excerpt from `STM32UART::HandleRxData` (`driver/st/stm32_uart.cpp`) shows circular RX DMA copying newly arrived bytes into the queue and dropping overflow:
 
 ```cpp
 auto queue = _read_port.GetReadQueue(in_isr);
@@ -90,178 +83,106 @@ if (accepted != 0U)
     DEV_ASSERT_FROM_CALLBACK(push_batch_result == ErrorCode::OK, in_isr);
     accepted -= first_accepted;
   }
-  // ... (the second span after the DMA buffer wraps is also written with PushBatch)
+  // ... (second wrapped span written with PushBatch in the same way)
 }
 
 last_rx_pos_ = curr_pos == dma_size ? 0U : curr_pos;
 queue.Publish();
 ```
 
-When queue space becomes available, the port calls the virtual function
-`OnReadQueueSpaceAvailable(bool in_isr)`: once after a positive-size read takes data from the queue
-and before the completion notification, and once after a successful `ClearQueuedData`, even if the
-queue was already empty. The default implementation does nothing. A backend whose reception pauses
-when the queue is full overrides it in a derived class to resume reception, or to record a hint for
-the current producer to recheck, serialized with its other receive entry points. For example,
-`CDCUart` re-arms its OUT endpoint here when reception is paused; the circular DMA of `STM32UART`
-runs continuously, and `STM32UART` does not override the function.
+When queue space becomes free, the port calls the virtual hook `OnReadQueueSpaceAvailable(bool in_isr)`: once after a positive-size dequeue and before the completion callback, and once after a successful `ClearQueuedData` even if the queue was empty. Backends that pause reception when full override it to resume reception or latch a hint for the producer, serialized with other RX entry points.
 
-### 3.2 Read requests
+### 3.2 Read Requests
 
-`ReadPort` keeps at most one pending read request. On submission the port checks, in order: an
-unbound queue returns `NOT_SUPPORT`; occupied request processing (a pending request already exists,
-or another context is processing) returns `BUSY`; a positive size above the queue capacity returns
-`SIZE_ERR`.
+`ReadPort` holds at most one pending read request. On submission it checks in order: unbound queue returns `NOT_SUPPORT`; occupied state returns `BUSY`; positive size exceeding capacity returns `SIZE_ERR`.
 
-A positive-size request is copied in one piece only when the queue holds enough data; otherwise the
-whole request stays pending until a later `Publish()`. A zero-size request completes when the queue
-is nonempty, consumes no data, and may use a null address.
+A positive-size request copies in one piece only when enough bytes are queued; otherwise it parks in `PENDING` until a later `Publish()`. A zero-size request waits for a nonempty queue, consumes no bytes, and accepts a null address.
 
-A request whose data is already available at submission completes within the call: a non-`BLOCK`
-request notifies completion immediately, and a `BLOCK` request returns `OK` directly without posting
-the semaphore. When data is short, a non-`BLOCK` request returns `OK` to mean admitted and completes
-later in the backend's `Publish()`; a `BLOCK` request waits in the call for completion or timeout.
+When sufficient data is already queued, the port releases claim ownership, calls `done.Run(in_isr, ErrorCode::OK)` inline, and returns an inert `AsyncRequest(ErrorCode::OK)` without consuming a 28-bit generation ticket. When data is short, the port advances to a new nonzero 28-bit generation ticket, enters `PENDING`, and returns a live `AsyncRequest`.
 
-The completion callback of a non-`BLOCK` read runs after the port leaves the processing phase, so the
-callback may submit the next non-`BLOCK` read. A `BLOCK` read is called only from a thread; until it
-returns, the same port accepts no other read request or `ClearQueuedData` call, and the `BLOCK` read
-does not overlap a live non-`BLOCK` read.
+Completion callbacks run after the port exits its claimed phase, so a callback may submit the next read request.
 
 ### 3.3 State
 
-The `ReadPort` state is one 32-bit atomic: the low bits hold the request phase and the top bit is
-`EVENT_BIT`.
+`ReadPort`'s `state_` is a 32-bit atomic: bits 0..2 hold `Phase`, bits 3..30 hold the 28-bit generation ticket, and bit 31 holds `EVENT_BIT`.
 
 | Phase | Meaning |
 | --- | --- |
 | `IDLE` | Available for a read request or `ClearQueuedData` |
-| `CLAIMED` | One party has exclusive request or dequeue access: the submitter checking and copying data, `Publish()` checking the pending request, or `ClearQueuedData` clearing the queue |
-| `PENDING` | A read request is pending and waiting for data |
-| `CLAIMED_WITH_WAITER` | A `BLOCK` wait timed out while a processor held `CLAIMED`; the timed-out caller waits for the processor's handoff |
-| `BLOCK_CLAIMED` | The completion side has claimed the `BLOCK` completion; the waiter returns the phase to `IDLE` after reading the result |
+| `CLAIMED` | Exclusive access for request setup/copy, `Publish()`, `CancelByGen()`, or `ClearQueuedData` |
+| `PENDING` | Parked read request waiting for data with a nonzero 28-bit generation ticket |
+| `CLAIMED_ABORT` | `CancelReason::ABORTED` arrived while a processor held `CLAIMED` |
+| `CLAIMED_TIMEOUT` | `CancelReason::TIMEOUT` arrived while a processor held `CLAIMED` |
 
 ```mermaid
 stateDiagram-v2
   [*] --> IDLE
-  IDLE --> CLAIMED: Submit / Publish / ClearQueuedData
-  CLAIMED --> IDLE: Completed inline or cleared
-  CLAIMED --> PENDING: Short data, request parked
-  PENDING --> CLAIMED: Publish() checks request
-  PENDING --> IDLE: BLOCK timeout withdraws
-  CLAIMED --> CLAIMED_WITH_WAITER: BLOCK timeout meets processor
-  CLAIMED_WITH_WAITER --> IDLE: Processor withdraws and wakes waiter
-  CLAIMED_WITH_WAITER --> BLOCK_CLAIMED: Processor has enough data
-  CLAIMED --> BLOCK_CLAIMED: BLOCK completion claimed
-  BLOCK_CLAIMED --> IDLE: Waiter reads block_result_
+  IDLE --> CLAIMED: "Submit / Publish / ClearQueuedData (gen=0)"
+  CLAIMED --> IDLE: "Inline completion or clear (restore prev_gen)"
+  CLAIMED --> PENDING: "Short data, issue next generation"
+  PENDING --> CLAIMED: "Publish() check or CancelByGen() withdraw"
+  CLAIMED --> CLAIMED_ABORT: "CancelByGen(ABORTED) hits processor"
+  CLAIMED --> CLAIMED_TIMEOUT: "CancelByGen(TIMEOUT) hits processor"
+  CLAIMED_ABORT --> IDLE: "Processor withdraws, calls done(ABORTED)"
+  CLAIMED_TIMEOUT --> IDLE: "Processor withdraws, calls done(TIMEOUT)"
 ```
 
-`EVENT_BIT` coexists with any phase and means that data has been published since the last
-observation. Every `Publish()` that wrote bytes sets it; the bit counts no bytes, and several
-publishes merge into one. It is cleared on entering `CLAIMED` from `IDLE` or `PENDING`. A submitter
-that sees the bit before making its request pending rechecks the queue; when `Publish()` puts a
-request with insufficient data back to `PENDING` and sees the bit, it runs another round. Data
-published while the port is `CLAIMED` is therefore seen by a later check.
+`EVENT_BIT` may coexist with any phase and indicates data was published since the last observation. Every dirty `Publish()` sets it; multiple publishes coalesce into one bit, cleared when entering `CLAIMED` from `IDLE` or `PENDING`. A submitter that sees `EVENT_BIT` before parking rechecks the queue; `Publish()` seeing `EVENT_BIT` when returning a short request to `PENDING` runs another round.
 
-### 3.4 `BLOCK` timeout
+`TryClaimIdle` clears generation to `0` during setup so stale `CancelByGen` calls cannot match; fast paths that never enter `PENDING` restore `prev_gen`, consuming zero tickets.
 
-When a `BLOCK` read times out, the port acts on the current phase:
+### 3.4 Generation-Checked Cancellation Handoff
 
-- `PENDING`: the request is withdrawn, the phase returns to `IDLE`, and the call returns `TIMEOUT`.
-  Queued data stays for the next read.
-- `CLAIMED`: a processor (for example the backend's `Publish()`) is checking the request. The
-  timed-out caller changes the phase to `CLAIMED_WITH_WAITER` and keeps waiting. If the processor
-  finds enough data, it completes the request and the call returns `OK`; if data is still short, the
-  processor withdraws the request and wakes the caller, and the call returns `TIMEOUT`.
-- `BLOCK_CLAIMED`: the completion side has claimed it; the call waits for the semaphore handoff and
-  returns the completion result.
+`CancelByGen(target_gen, reason, in_isr)` inspects `state_`:
 
-In the last two cases the call returns only after the processor stops accessing the receive buffer,
-which can exceed the timeout. In all three cases the read request has ended when the call returns.
+- Zero `target_gen`, mismatched generation, `IDLE`, or already `CLAIMED_ABORT` / `CLAIMED_TIMEOUT`: returns immediately as a no-op.
+- `PENDING`: claims via CAS, copies `info_.done`, releases to `IDLE`, and invokes the callback with `ErrorCode::ABORTED` or `ErrorCode::TIMEOUT`. Queued bytes remain for future reads.
+- `CLAIMED`: a processor (such as `Publish()`) is inspecting the request. The canceller transitions the phase to `CLAIMED_ABORT` or `CLAIMED_TIMEOUT` via CAS and returns. If the processor finds enough data, it completes normally with `ErrorCode::OK`; otherwise it detects the cancel phase, resets to `IDLE`, and calls `done` with `ErrorCode::ABORTED` or `ErrorCode::TIMEOUT`.
 
-### 3.5 Clearing the receive queue
+In every path, the completion callback runs after leaving `CLAIMED`; paired with `SyncCore` waiting for notification, the destination buffer is no longer accessed once the synchronous call returns.
 
-`ClearQueuedData(in_isr)` discards the bytes already queued and then calls
-`OnReadQueueSpaceAvailable`. It must first move from `IDLE` to `CLAIMED`, so it returns `BUSY` while
-a request is pending or another context is dequeuing, and `NOT_SUPPORT` for an unbound queue.
-Clearing only advances the consumer position and may run alongside backend writes; data arriving at
-the same time may survive or be discarded.
+### 3.5 Clearing the Receive Queue
+
+`ClearQueuedData(in_isr)` discards queued bytes and invokes `OnReadQueueSpaceAvailable(in_isr)`. It must claim from `IDLE`, returning `BUSY` when a request is active or dequeuing is in progress and `NOT_SUPPORT` when unbound. It advances only the consumer index, consumes no generation ticket, and does not cancel pending reads.
 
 ## 4. `WritePort`
 
-### 4.1 Write flow
+### 4.1 Write Flow
 
-`WritePort(queue_size = 3, buffer_size = 128)` allocates two queues: a request queue of
-`queue_size` entries, each holding a request's length and `Operation`, and a data queue of
-`buffer_size` bytes. With `queue_size` 0 no request queue is allocated and the port uses the
-complete-on-admission mode of `Pipe`: a write completes as soon as its data is queued and the reader
-is notified, and a `BLOCK` write does not wait. The port accepts writes once `WriteFun` is bound
-(`Writable()`).
+`WritePort(queue_size = 3U, buffer_size = 128U)` allocates a request queue of `queue_size` entries (each storing `size` and `CallbackBlockHeader<ErrorCode>* done_block`) and a byte queue of `buffer_size` bytes. When `buffer_size > 0` and `queue_size == 0`, no metadata queue is allocated and the port operates in Pipe admission-completion mode. Writes are enabled once `WriteFun` is bound (`Writable()`).
 
 A write proceeds as follows:
 
-1. If the port is not writable, the call returns `NOT_SUPPORT`. A zero-size write returns `OK` at
-   once without notifying the backend, and a non-`BLOCK` request completes inline.
-2. A CAS moves the phase from `IDLE` to `LOCKED`; on failure the call returns `BUSY` (for the
-   exception see 4.4).
-3. If the data queue lacks space or the request queue lacks a slot, the phase returns to `IDLE` and
-   the call returns `FULL`, with no partial admission. A `BLOCK` write also returns `FULL` and does
-   not wait for queue space.
-4. The data is copied into the data queue and the request into the request queue; a single CAS then
-   leaves `LOCKED` and increments the released-request count. A non-`BLOCK` request returns the phase
-   to `IDLE`; a `BLOCK` request enters `BLOCK_WAITING`.
-5. `WriteFun(port, in_isr)` is called in the caller's context. A non-`BLOCK` request then returns
-   `OK`, meaning admitted; a `BLOCK` request waits for completion and returns its result.
+1. If unwritable, returns `NOT_SUPPORT`. For zero length, invokes `done` inline with `ErrorCode::OK` (if non-empty) and returns `OK` without notifying the backend.
+2. Transitions `Phase` from `IDLE` to `LOCKED` via CAS; failure returns `BUSY`.
+3. If byte space or request slots (in queued mode) are insufficient, releases `LOCKED` and returns `FULL` with no partial admission.
+4. Copies payload bytes into the byte queue. In admission mode, calls `CommitAdmission` (notifies backend, releases to `IDLE`, invokes `done` inline). In queued mode, calls `CommitQueued` (pushes metadata, releases to `IDLE` while incrementing the released-request count in one CAS, and calls `WriteFun(port, in_isr)` in the caller's context).
+5. Returns `OK` (admission result).
 
-After the call returns, the caller's source buffer can be reused.
+After return, the caller's source buffer may be reused.
 
-`LOCKED` protects only the copy and publish steps. A non-`BLOCK` write has already returned the phase
-to `IDLE` in step 4, so the next writer can enter while the previous one is still inside `WriteFun`.
-`WriteFun` may therefore run concurrently in several threads, or in a thread and an ISR, and the
-backend's own transmit-complete interrupt also advances transmission. The backend serializes these
-entry points. `STM32UART` uses its `tx_service_` member of type
-[`SerializedService`](../../basic_coding/utils/serialized_service.md): `WriteFun` and
-each UART interrupt submit events through `tx_service_.Invoke(...)`; the caller that claims
-execution handles all events in turn, the other callers only record their events and return, and
-the recorded events are handled before execution is released.
+`LOCKED` protects only copy and publish. `CommitQueued` returns `Phase` to `IDLE` before calling `WriteFun`, so concurrent callers or TX-complete interrupts can overlap. The backend serializes these entry points; for example, `STM32UART::WriteFun` posts an event to the backend's event service:
 
 ```cpp
 void STM32UART::WriteFun(WritePort& port, bool in_isr)
 {
+  UNUSED(in_isr);
   auto* uart = LibXR::ContainerOf(&port, &STM32UART::_write_port);
-
-  uart->tx_service_.Invoke(TX_EVENT_WRITE, in_isr,
-                           [uart](uint32_t events, bool owner_in_isr)
-                           { uart->HandleTxService(events, owner_in_isr); });
+  uart->PostEvent(EVENT_TX_WRITE);
 }
 ```
 
-### 4.2 Backend interface
+### 4.2 Backend Interface
 
-The backend calls `GetWriteQueue(in_isr)` to obtain a `WriteQueue` for the front request; with no
-released request the interface is empty (`Empty()` is true). `AvailableSize()` is the remaining size
-of the front request, excluding later requests. Each `WriteQueue` permits at most one of the
-following calls:
+The backend calls `GetWriteQueue(in_isr)` to obtain a `WriteQueue` for the front request (`Empty()` is true when nothing is released). `AvailableSize()` returns the remaining bytes of the front request only, and `IsPartiallyConsumed()` returns `true` when part of the front request was consumed and bytes remain. Each `WriteQueue` permits at most one action:
 
-- `PopAll(dst)`: copies the whole front remainder to `dst`.
-- `PopWithWriter(limit, writer)`: passes up to `limit` bytes (up to two spans) to a callback, which
-  returns the number of bytes it accepted and may accept only part; 0 means no progress this time.
-- `FailFront(reason)`: discards the front remainder and ends that request with the error code
-  `reason`, for an unrecoverable error after a partial transfer.
+- `PopAll(dst)`: copies the entire remaining front request to `dst`.
+- `PopWithWriter(limit, writer)`: offers up to `limit` bytes across at most two spans to a callback, returning accepted bytes (may be partial or `0`).
+- `FailFront(reason)`: discards the remainder and completes the front request with a non-`OK` `ErrorCode`.
 
-Only bytes already copied into storage the backend can keep (a DMA buffer, a hardware FIFO, and so
-on) count as accepted. Destroying the `WriteQueue` settles the progress: the port removes the front
-request from the request queue and notifies completion only after all its bytes have been taken;
-after a partial take the request stays, and the backend obtains a new interface later to continue.
-The completion notification may run a user callback inline during destruction; a write submitted
-from that callback calls `WriteFun` again, and the backend records that notification and rechecks
-the queue. The event recording of `SerializedService` meets this requirement.
+Only bytes copied into backend-owned storage (DMA buffer, hardware FIFO, etc.) count as accepted. Destroying `WriteQueue` runs `SettleWriteQueue`: the request is popped, the released count decremented, and the completion callback invoked only after all bytes are consumed. Callbacks may run inline during destruction and submit new writes that call `WriteFun` again, so the backend records the notification and rechecks the queue.
 
-A write request completes when the backend accepts its data, at a storage boundary defined by the
-backend. The following excerpt is from `STM32UART::FillTx`: when DMA is idle, the backend copies the
-front request into the active half of the DMA double buffer, `queue` is destroyed at the closing
-brace, and the request completes there; when DMA is busy, a block of the same structure copies the
-request into the pending half. A `BLOCK` write may therefore return while its data is still in the
-transmit buffer.
+Excerpt from `STM32UART::FillTx` (`driver/st/stm32_uart.cpp`): when DMA is idle, the front request is copied into the active DMA half-buffer and completes when `queue` exits scope:
 
 ```cpp
 size_t size = 0U;
@@ -278,106 +199,44 @@ size_t size = 0U;
 }
 ```
 
-`STM32UART` constructs its `WritePort` with a data queue half the size of the DMA transmit buffer, so
-a single request always fits into one half.
-
-Port completion, DMA completion, and wire completion are therefore three different moments: port
-completion means the backend has accepted the whole request, DMA completion means one DMA block has
-been moved, and wire completion means the last stop bit has left the transmitter. Actions that
-depend on the wire being idle, such as RS485 direction switching, use the hardware
-transmit-complete event rather than the completion of the `WriteOperation`.
+Port completion, DMA completion, and wire completion are three distinct instants: port completion means backend acceptance, DMA completion means a DMA transfer finished, and wire completion means the last stop bit left the transmitter. Operations that require an idle wire (such as RS485 direction switching) use the hardware TX-complete event rather than the write-port callback.
 
 ### 4.3 State
 
-The `WritePort` state is also one 32-bit atomic: the low 3 bits hold the phase and the remaining bits
-the released-request count, that is, the number of requests the backend may consume. While a
-producer holds `LOCKED` to prepare a new request, the backend can therefore keep consuming requests
-released earlier.
+`WritePort`'s `state_` is a 32-bit atomic: bit 0 holds `Phase`, and bits 1..31 hold the released-request count consumable by the backend. A producer holding `LOCKED` therefore does not block the backend from consuming previously released requests.
 
 | Phase | Meaning |
 | --- | --- |
-| `IDLE` | Available for a new write; non-`BLOCK` requests may still be queued for the backend |
-| `LOCKED` | A producer is copying data and preparing a request; also held while a `WritePort::Stream` owns producer access |
-| `BLOCK_WAITING` | A `BLOCK` request is released and the caller is waiting for completion |
-| `BLOCK_CLAIMED` | The backend has claimed completion of the `BLOCK` request and then writes the result and posts the semaphore; the caller returns the phase to `IDLE` after reading the result |
-| `BLOCK_DETACHED` | The `BLOCK` call timed out and returned; the request is still queued |
-| `BLOCK_RETIRE_WAITING` | A later `BLOCK` write is waiting for the timed-out request to leave the queue |
+| `IDLE` | Available for a new write; previously released requests may remain queued |
+| `LOCKED` | A producer is copying data and preparing a request, or a `WritePort::Stream` holds producer access |
 
 ```mermaid
 stateDiagram-v2
   [*] --> IDLE
-  IDLE --> LOCKED: Write or Stream acquires lock
-  LOCKED --> IDLE: Non-BLOCK released or FULL
-  LOCKED --> BLOCK_WAITING: BLOCK released, waiting
-  BLOCK_WAITING --> BLOCK_CLAIMED: Backend claims completion
-  BLOCK_CLAIMED --> IDLE: Waiter reads block_result_
-  BLOCK_WAITING --> BLOCK_DETACHED: BLOCK timeout returns TIMEOUT
-  BLOCK_DETACHED --> IDLE: Late completion (no sem post)
-  BLOCK_DETACHED --> BLOCK_RETIRE_WAITING: New BLOCK waits retirement
-  BLOCK_RETIRE_WAITING --> BLOCK_DETACHED: First wait times out
-  BLOCK_RETIRE_WAITING --> LOCKED: Old request retires, hands LOCKED
+  IDLE --> LOCKED: "Write or Stream::Acquire()"
+  LOCKED --> IDLE: "Publish (released + 1) / admission / FULL rollback"
 ```
 
-While the phase is not `IDLE`, a new write returns `BUSY` (except the `BLOCK` write described in
-4.4). A `BLOCK` request thus holds producer access exclusively from submission until it leaves the
-queue.
+### 4.4 Batched Writes (`WritePort::Stream`)
 
-### 4.4 `BLOCK` timeout
+`WritePort::Stream` (implemented in `src/core/rw/write_port.cpp`) coalesces multiple appends into one write request: it acquires `LOCKED` at construction (when `auto_acquire == true`) or on `Acquire()`, appends directly to the byte queue in `Write()` / `operator<<`, and submits on `Commit()` or destruction.
 
-When a `BLOCK` write times out:
+- Unowned `Commit()` is a no-op returning `OK` without invoking `done`.
+- An owned empty batch releases `LOCKED`, invokes `done(false, ErrorCode::OK)` inline (`in_isr = false`), and returns `OK`.
+- An owned nonempty batch's `Commit()` returns admission status only (non-blocking); its completion callback runs in the consumer's `GetWriteQueue(in_isr)` context.
+- `Stream` is task-only; calls and destruction on one instance must not overlap or reenter.
 
-- `BLOCK_WAITING`: the phase changes to `BLOCK_DETACHED` and the call returns `TIMEOUT`. The data
-  stays queued and the backend sends it as usual; when the old request completes, the port returns
-  the phase to `IDLE` directly without accessing the original caller's semaphore.
-- `BLOCK_CLAIMED`: the backend has claimed completion; the call waits for the semaphore handoff and
-  returns the actual result, which can exceed the timeout.
+## 5. Timeouts and Late Completions
 
-During `BLOCK_DETACHED`, other writes return `BUSY`. A `BLOCK` write no larger than `Capacity()` may
-first wait for the old request to retire: the phase changes to `BLOCK_RETIRE_WAITING`, and when the
-old request completes, the port hands `LOCKED` directly to this writer and wakes it; the writer then
-continues from step 3 of 4.1 and waits for its own completion. Each of the two waits uses the
-request's timeout; if the first wait times out, the call returns `TIMEOUT` and submits no data.
+On the read side, `AsyncRequest::Cancel()` (`ReadPort::CancelByGen`) withdraws the request safely in either `PENDING` or `CLAIMED`. `SyncCore` waits for the completion or cancel notification before returning, ensuring the destination buffer is no longer accessed.
 
-When a write times out, the accepted data is still sent. A non-idempotent command resent after a
-timeout cannot assume that the first one was not sent; where this matters, the protocol layer
-handles it with sequence numbers, acknowledgements, or deduplication.
+On the write side, source bytes are copied at admission. `SyncOrderedCore` detaches on timeout via `waiting_bit` and `pending_count`: after returning `ErrorCode::TIMEOUT`, admitted bytes still transmit in FIFO order, and late completions only decrement the counter without waking a future waiter. See [Timeout and Completion Handoff](../driver/block_timeout_semantics.md) for details.
 
-### 4.5 Batched writes
+## 6. Source Files
 
-`WritePort::Stream` merges several appends into one request: it takes `LOCKED` at construction or in
-`Acquire()`, each `Write()` appends directly to the data queue, `operator<<` delegates directly to
-`Write()`, and `Commit()` or destruction submits the batch as one request, with the completion and
-timeout rules above. During `BLOCK_DETACHED`, `Acquire()` returns `BUSY` at once and does not wait
-for the old request to retire. `Stream` is used only from threads.
-
-## 5. Late completion and semaphore counts
-
-The semaphore in a port only wakes the caller; ownership of completion is decided by the phase. The
-completion side first moves the phase to `BLOCK_CLAIMED` with a CAS and only then writes the result
-and posts.
-
-A late completion occurs where a request outlives the wait. On the read side the request has ended
-when the call returns (see 3.4), so no late completion arises. On the write side and in
-`AsyncBlockWait`, the request survives the timeout: the write request is still queued, or the
-driver's hardware transaction is still running, and completion arrives later. If that completion
-still posted the original semaphore, the semaphore would keep an extra count, and the next `BLOCK`
-call on the same semaphore would take it as its own completion. `BLOCK_DETACHED` in `WritePort` and
-`DETACHED` in `AsyncBlockWait` make a late completion only clean up the state, without posting.
-Section 2 requires a semaphore that starts at 0 and is not shared for the same reason: to exclude
-extra counts from outside the port.
-
-## 6. `AsyncBlockWait`
-
-Synchronous transactions inside a driver that do not go through `ReadPort` / `WritePort`, such as
-the `BLOCK` transfers of some SPI and I2C drivers, use `AsyncBlockWait` from `operation.hpp` for the
-same wait handoff. Its states, call order, and common mistakes are described in
-[BLOCK Timeout and Completion Handoff](../driver/block_timeout_semantics.md).
-
-## 7. Source files
-
-- `src/core/rw/operation.hpp`: `Operation`, `AsyncBlockWait`, `WriteFun`
+- `src/core/rw/async_request.hpp`, `src/core/rw/async_request.cpp`: `AsyncRequest`, `CancelReason`, `OpInputs`, `Fixed`
+- `src/core/rw/make_sync.hpp`, `src/core/rw/make_sync.cpp`: `MakeSync`, `SyncCoreBase`, `SyncCore`, `SyncOrderedCore`, `SyncWrapper`
 - `src/core/rw/read_port.hpp`, `src/core/rw/read_port.cpp`: `ReadPort`, `ReadQueue`
-- `src/core/rw/write_port.hpp`, `src/core/rw/write_port.cpp`: `WritePort`, `WriteQueue`
-- `src/core/rw/write_stream.cpp`: `WritePort::Stream`
-- `src/utils/serialized_service.hpp`: `SerializedService`
-- `driver/st/stm32_uart.cpp`: the backend example used on this page
+- `src/core/rw/write_port.hpp`, `src/core/rw/write_port.cpp`: `WritePort`, `WriteQueue`, `WritePort::Stream`
+- `src/core/rw/stdio.hpp`, `src/core/rw/stdio.cpp`: `STDIO`
+- `driver/st/stm32_uart.cpp`: backend excerpt referenced on this page

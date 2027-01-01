@@ -23,4 +23,4 @@ This list is maintained by hand and does not include bot accounts.
 For collaboration or other questions, contact:
 
 GitHub: [@xiao](https://github.com/Jiu-xiao)  
-Email: [Cong.Liu_Xiao@outlook.com](mailto:Cong.Liu_Xiao@outlook.com)
+Email: [contact@xrobot.work](mailto:contact@xrobot.work)

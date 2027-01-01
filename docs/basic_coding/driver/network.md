@@ -68,3 +68,11 @@ virtual int GetRSSI() const = 0;
 `Scan()` 将结果写入调用方提供的数组，`out_found` 给出实际条目数。`WifiError` 区分连接超时、认证失败、DHCP 失败、SSID 不存在、配置错误和硬件故障等状态。
 
 企业认证与静态 IP 配置通过指针挂到 `Config` 上，在后端使用这些字段期间保留对应配置对象和字符串。
+
+## 平台后端
+
+- `ESP32WifiClient`（`driver/esp/esp_wifi_client.hpp`）：继承 `WifiClient`，仅在启用以下任一 ESP-IDF 配置宏时参与编译：
+  - `CONFIG_ESP_WIFI_ENABLED`
+  - `CONFIG_ESP_HOST_WIFI_ENABLED`
+  - `CONFIG_ESP_WIFI_REMOTE_ENABLED`
+- ESP-IDF STA 与默认 `netif` 为全局单例，同一进程内应只保留单个活跃 `ESP32WifiClient` 实例；不得在默认 `esp_event` 事件回调内调用其阻塞控制接口（`Enable`、`Disable`、`Connect`、`Disconnect`、`Scan`）。

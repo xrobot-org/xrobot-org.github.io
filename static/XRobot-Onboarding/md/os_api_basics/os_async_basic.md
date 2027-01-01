@@ -1,4 +1,6 @@
-## 本任务要做什么
+> **LibXR v2.0.2 更新说明**：`LibXR::ASync`（`async.hpp`）已在 LibXR v2.0.2 中移除。在 v2.0.2 及之后版本中，将耗时操作从 ISR/回调移交到后台的标准做法是 **`Semaphore::PostFromCallback(in_isr)` 唤醒专属工作 `Thread`**（或无阻塞状态机合并使用 `SerializedService`），详见 [ISR、回调与线程边界](https://xrobot.work/docs/adv_coding/core/adv-coding-core-isr-thread-boundary)。以下旧版练习仅供维护历史工程时对照。
+
+## 本任务要做什么（旧版 v2.0.1 对照）
 1. 认识 `LibXR::ASync`：它提供一层统一的异步任务接口，用来把「比较耗时」的操作从当前上下文移开。
 2. 写出并跑起来第一个异步任务：在主循环 / ISR 里提交 Job；在线程可用的环境里由后台工作上下文执行，主线程只轮询状态。
 3. 学会区分：什么时候该用 `ASync`，什么时候直接写线程 / Timer / 普通回调就够了。
@@ -198,7 +200,7 @@ int main()
    - 怎样处理 `AssignJob()` 返回 `ErrorCode::BUSY` 的情况（丢弃 / 重试 / 合并）。
 
 ## 相关文档
-- [ASync（异步任务）文档](https://xrobot.work/docs/basic_coding/system/async)
+- [ISR、回调与线程边界](https://xrobot.work/docs/adv_coding/core/adv-coding-core-isr-thread-boundary)
 - [Callback（通用回调）文档](https://xrobot.work/docs/basic_coding/core/core-callback)
 - [Semaphore（信号量）文档](https://xrobot.work/docs/basic_coding/system/semaphore)
 - [Thread（线程）文档](https://xrobot.work/docs/basic_coding/system/thread)

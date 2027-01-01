@@ -71,7 +71,9 @@ The CI of each repository uses the image below; the same image can be used to bu
 | Repository | Image |
 | --- | --- |
 | STM32 BSPs (bsp-dev-c, bsp-dev-mc02, BSP-OpenCR-1.0, bsp_stm32f103), through the shared workflow `bsp-stm32-ci.yml` | `docker-image-stm32` |
-| Module repositories, through the shared workflow `module-ci.yml` | `docker-image-linux` |
+| MSPM0 BSPs, through the shared workflow `bsp-mspm0-ci.yml` | `ghcr.io/xrobot-org/docker-image-mspm0:main` |
+| HPM BSPs, through the shared workflow `bsp-hpm-ci.yml` | `ghcr.io/xrobot-org/docker-image-hpm:main` |
+| Module repositories, through the shared workflow `module-ci.yml` (`libgpiod-dev` is preinstalled in the image and no longer installed via `apt-get` on each run) | `docker-image-linux` |
 | bsp-linux-autoaim, bsp-webots-autoaim | `docker-image-webots` |
 | CH32V203C8_LibXR_Template, CH32V307_LibXR_Template | `docker-image-ch32-riscv` |
 | HPM5301_LibXR_Template | `docker-image-hpm` |

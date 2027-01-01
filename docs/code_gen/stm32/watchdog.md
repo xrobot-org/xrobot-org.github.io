@@ -51,7 +51,7 @@ Watchdog:
   feed_interval_ms: 250
 ```
 
-`IWDG` 下每个实例的 `timeout_ms` 和 `feed_interval_ms` 是构造函数的溢出时间和喂狗间隔，默认 1000 ms 和 250 ms，喂狗间隔不能大于溢出时间。
+`IWDG` 下每个实例的 `timeout_ms` 和 `feed_interval_ms` 是构造函数的溢出时间和喂狗间隔，默认 1000 ms 和 250 ms。`feed_interval_ms` 必须严格小于 `timeout_ms`（`feed_ms >= timeout_ms` 时 `libxr gen` 报错退出），且未单独配置实例 `feed_interval_ms` 时默认继承 `Watchdog.feed_interval_ms`。
 
 `Watchdog` 下的设置对所有 IWDG 实例生效：
 

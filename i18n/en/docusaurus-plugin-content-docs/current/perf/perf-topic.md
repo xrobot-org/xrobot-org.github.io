@@ -8,7 +8,7 @@ sidebar_position: 3
 
 A comparison of latency and CPU usage between ROS 2 and LibXR on an image-message path is available in the [LibXR and ROS 2 latency comparison benchmark](https://github.com/Jiu-xiao/FuckingRosLatency); there, ROS 2 intra-process communication corresponds to the ordinary LibXR `Topic`, and multi-process pub/sub corresponds to `LibXR::LinuxSharedTopic`.
 
-The LibXR repository contains host-side `LinuxSharedTopic` benchmarks under `test/automatic/middleware/message/topic/`:
+The LibXR repository contains host-side `LinuxSharedTopic` tests and benchmarks in `test/middleware/test_linux_shm_topic.cpp`:
 
 - `bench_standard.cpp`: continuous publication, reporting publish rate, receive latency, and errors;
 - `bench_latency.cpp`: waits for receive acknowledgement per message and measures handoff latency;

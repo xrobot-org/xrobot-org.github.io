@@ -6,7 +6,7 @@ sidebar_position: 2
 
 # ISR、回调与线程边界
 
-基础说明见 [设计思想](/docs/concept)、[异步任务](/docs/basic_coding/system/async) 和 [Semaphore](/docs/basic_coding/system/semaphore)。本文说明 ISR、回调与线程之间的分工。
+基础说明见 [设计思想](/docs/concept)、[Thread](/docs/basic_coding/system/thread) 和 [Semaphore](/docs/basic_coding/system/semaphore)。本文说明 ISR、回调与线程之间的分工。
 
 ## 单核 MCU 里的并发来源
 
@@ -16,7 +16,7 @@ sidebar_position: 2
 flowchart LR
   ISR["硬中断 ISR / DMA IRQ"] -->|"硬件交接与投递"| CB["FromCallback(..., in_isr)"]
   CB -->|"in_isr = true 禁止"| NO["禁止 Mutex 与 BLOCK 等待"]
-  CB -->|"无锁原语 / PostFromCallback / ASync"| TH["工作线程 Thread"]
+  CB -->|"无锁原语 / PostFromCallback"| TH["工作线程 Thread"]
   TH -->|"Mutex / Semaphore / BLOCK"| PROC["协议解析与业务逻辑"]
 ```
 
@@ -38,15 +38,15 @@ ISR 与任务之间交换数据时，LibXR 默认不使用 `mutex`：ISR 不能�
 
 ## 为什么 `BLOCK` 不能进 ISR
 
-在 ISR 中使用 `BLOCK` 是错误用法。`BLOCK` 最终一定会走到 `sem->Wait(...)` 一类等待路径；在 ISR 中等待会破坏上述边界，因此 ISR 里只投递、切换状态和 post，等待结果只在线程上下文中进行。`Operation::UpdateStatus()` 通过 `PostFromCallback(in_isr)` 使完成通知可以在 ISR 中发出，这只涉及通知一侧，`BLOCK` 的等待仍然只能在线程中进行。
+在 ISR 中使用 `BLOCK` 是错误用法。`BLOCK` 最终一定会走到 `sem->Wait(...)` 一类等待路径；在 ISR 中等待会破坏上述边界，因此 ISR 里只投递、切换状态和 post，等待结果只在线程上下文中进行。同步包装器（如 `MakeSync` 内部的 `SyncCore` / `SyncOrderedCore`）在完成回调中通过 `PostFromCallback(in_isr)` 发出唤醒通知，这只涉及通知一侧，等待仍然只能在线程中进行。
 
 ## 只关心最新值的场景
 
 控制和状态估计类路径通常只关心最新值，不需要保存每一个旧样本，适合使用 `latest + seq` 或单槽 mailbox。深队列适合完整保留样本、允许消费延迟的场景；用在只关心最新值的路径上，会把过时但仍然合法的数据送进后续计算。这类路径宜把约定直接写明，例如“不得使用超过 2 个控制周期前的数据”“允许 `drop_oldest`”“必须暴露 overflow / drop 计数”。
 
-## `ASync` 在这套边界里的位置
+## 工作线程与 `SerializedService` 的配合
 
-`ASync` 在这一分工中是统一的提交接口：回调或 ISR 只做短交接，再通过 `AssignJobFromCallback(job, in_isr)` 把后续工作交给 `ASync`。有线程的系统中由工作线程执行；没有线程的系统（定义 `LIBXR_NOT_SUPPORT_MUTI_THREAD`）中由软件 Timer 在普通上下文中执行，长任务会延后同一 Timer 上的其他回调。
+在回调或 ISR 完成短交接后，后续工作通常有两条路径：需要阻塞等待或较长耗时处理时，由 `Semaphore::PostFromCallback(in_isr)` 唤醒专属工作 `Thread` 消费队列/邮箱；仅需在非重入前提下推进状态机（如串口收发推进）时，使用 [`SerializedService`](/docs/basic_coding/utils/serialized-service) 合并并发触发位，由取得执行权的一方排空。
 
 ## 选择原则
 

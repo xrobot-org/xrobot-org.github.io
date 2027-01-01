@@ -1,6 +1,6 @@
 // TopicFanout simulation (sim.ts) under node 24+ (type stripping).
 //   node --test src/components/showcase/TopicFanout/sim.test.mjs
-// Part 1 mirrors LibXR's own Topic tests (test/automatic/middleware/message/topic/test_topic.cpp: dispatch to every
+// Part 1 mirrors LibXR's own Topic tests (test/middleware/test_topic.cpp: dispatch to every
 // subscriber kind, a mutable callback writes the caller's data, a full queue drops the new message and keeps the old ones)
 // and the rules of publish.cpp / sync.hpp / async.hpp / lockfree_list.cpp. Part 2 checks the LinuxSharedTopic port
 // (linux_shared_topic_impl.hpp): free-slot FIFO, refcount = receivers, one descriptor per receiver, FULL / DROP_OLD,
@@ -13,7 +13,7 @@ const { EC } = K;
 
 function world(bytes = 12) {
   const topic = new K.Topic('imu_gyro', bytes);
-  const q = new K.SPSCQueue(4), nQ = K.QueuedSubscriber(topic, q);
+  const q = new K.SPSCQueue(4), nQ = K.RegisterQueueCallback(topic, q);
   const nA = K.ASyncSubscriber(topic);
   const recv = K.makePayload(bytes), nS = K.SyncSubscriber(topic, recv);
   const seen = { n: 0, ref: null };
@@ -25,7 +25,8 @@ function world(bytes = 12) {
 // ---------------------------------------------------------------- in-process Topic
 test('LockFreeList::Add puts every new node at the head; the walk runs newest first', () => {
   const w = world();
-  assert.deepEqual(w.topic.subers.nodes().map((b) => b.type), ['CALLBACK', 'SYNC', 'ASYNC', 'QUEUE']);
+  assert.deepEqual(w.topic.subers.nodes().map((b) => b.id), ['callback', 'sync', 'async', 'queue']);
+  assert.deepEqual(w.topic.subers.nodes().map((b) => b.type), ['CALLBACK', 'SYNC', 'ASYNC', 'CALLBACK']);
   assert.equal(w.topic.subers.Size(), 4);
   assert.equal(w.topic.subers.head_.next_, w.nC);
 });

@@ -1,149 +1,94 @@
 ---
 id: adv-coding-drv-block-timeout-semantics
-title: BLOCK Timeout and Completion Handoff
+title: Timeout and Completion Handoff
 sidebar_position: 4
 ---
 
-# BLOCK Timeout and Completion Handoff
+# Timeout and Completion Handoff
 
-This page describes what a `BLOCK` timeout means on an asynchronous completion path: after the
-caller stops waiting, whether the backend still completes, and if it does, whether that completion
-may still wake the original waiter or access the original buffer.
+This page describes timeout semantics in `MakeSync` synchronous wait paths: after the caller stops waiting, whether underlying work continues, and how late completions avoid waking the wrong waiter or touching destroyed storage.
 
-## 1. What a `BLOCK` timeout actually means
+## 1. What a Timeout Actually Means
 
-A `BLOCK` timeout limits the caller's synchronous wait window. It does not mean every piece of backend work is automatically withdrawn.
+A timeout passed to `MakeSync` bounds the caller's synchronous wait window rather than guaranteeing that every piece of backend work is aborted.
 
-For `ReadPort`, an unfinished software read can be cancelled, but the call must not return while an old completion path can still access the caller's destination. If completion already claimed the handoff, the waiter finishes that handoff before returning.
+- For `ReadPort`, an unfinished software read can be cancelled via `AsyncRequest::Cancel(CancelReason::TIMEOUT, false)`. `SyncCore` waits for the cancel or completion handoff before returning, ensuring the destination buffer is no longer accessed.
+- For `WritePort`, accepted bytes have already been copied into the byte queue. Timeout does not withdraw them, and the backend may continue transmitting. Returning `ErrorCode::TIMEOUT` does not mean the command was not sent.
+- For transaction-style `SPI / I2C` drivers, stopping DMA, resetting peripherals, or reclaiming staging buffers is the driver's responsibility; a software sync core cannot perform those hardware actions.
 
-For `WritePort`, accepted bytes have already been copied into the port queue. Timeout does not withdraw them, and the backend may still transmit them. "The call returned `TIMEOUT`" and "the command did not happen" are not equivalent statements.
+## 2. Why Cancel Handoff and Detach Semantics Exist
 
-Transaction-style `SPI / I2C` drivers decide separately whether DMA can be stopped, a peripheral can be reset, or staging storage can be reclaimed safely. A waiter state machine cannot perform those hardware actions on its own.
+If a timeout simply cleared wait state and returned immediately:
 
-## 2. Why detach semantics exist
+1. the caller would return `ErrorCode::TIMEOUT`;
+2. the underlying request would complete later;
+3. the late completion would post the old semaphore again or touch a destroyed callback block and semaphore.
 
-If timeout only clears the wait state, the following happens:
+LibXR handles this with two strategies:
 
-1. the caller returned `TIMEOUT`;
-2. an old hardware completion arrives later;
-3. it posts the old semaphore again or touches a notification object already reused by a later call.
+- **Cancellable operations (`SyncCore`)**: used for `ReadPort` / `UARTReadOp` and other operations supporting `AsyncRequest::Cancel()`. On timeout, the wrapper requests generation-checked cancellation and waits for `NotifyComplete()` before returning.
+- **Ordered FIFO writes (`SyncOrderedCore`)**: used for `WritePort` / `UARTWriteOp` (`IS_ORDERED_WRITE = true`). On timeout, the wrapper clears `waiting_bit`, detaches, and returns `ErrorCode::TIMEOUT`; admitted requests complete in the background and are drained by the persistent `SyncOrderedCore`.
 
-The wait path therefore needs an explicit answer to "does this waiter still belong to the caller?" `AsyncBlockWait` uses `DETACHED` for a caller that timed out. `WritePort` has its own `BLOCK_DETACHED` / `BLOCK_RETIRE_WAITING` phases for a call that returned while its queued request is still retiring.
+## 3. `SyncCore` and `SyncOrderedCore` Handoff Details
 
-Detach tells late completion that the old waiter is no longer a valid wakeup target; the backend work
-itself continues.
+### 3.1 `SyncCore` (Cancel, Then Await Handoff)
 
-## 3. What `AsyncBlockWait` solves
+`SyncCoreBase` uses `phase_` (`SUBMITTING`, `WAITING`, `COMPLETED`) and `Semaphore sem_{0}`:
 
-`AsyncBlockWait` provides a standard handoff for a driver that exposes a synchronous call over asynchronous completion.
+- Before submitting, it sets `phase_` to `SUBMITTING` and records `begin_ms` for positive finite timeouts.
+- When `sem_.Wait(remaining_ms)` returns `ErrorCode::TIMEOUT`, it calls `req.Cancel(CancelReason::TIMEOUT, false)` and then `WaitClaimedNotification(sem_)` to wait for the handoff, returning `result_` (`ErrorCode::TIMEOUT` if cancellation won, or `ErrorCode::OK` if completion won the race).
+- Only the path that transitions `WAITING -> COMPLETED` posts `sem_.PostFromCallback(in_isr)`, preventing duplicate posts.
 
-| State | Meaning |
-| ---- | ---- |
-| `IDLE` | No active waiter |
-| `PENDING` | A waiter is armed |
-| `CLAIMED` | Completion claimed the notification |
-| `DETACHED` | Timeout detached the waiter |
+### 3.2 `SyncOrderedCore` (Detach and Drain)
 
-`Start(sem)` first publishes the waiter as `PENDING`. Completion (`TryPost(...)`) writes the result
-and posts only after it successfully changes `PENDING -> CLAIMED`. The timeout path changes an
-unclaimed `PENDING` waiter into `DETACHED`. If completion wins first, `Wait()` must finish the post
-already assigned to the current call even if its first bounded semaphore wait has already expired. A late
-completion that sees `DETACHED` only returns the state to `IDLE` and does not post.
+`SyncOrderedCore` packs `pending_count` (bits 1..31) and `waiting_bit` (bit 0) into `state_`:
 
-`Cancel()` returns the state to `IDLE` without posting when the hardware fails to start.
-`AsyncBlockWait` does not check whether the previous transfer has ended: `Start()` always enters
-`PENDING`, and a late completion of an older transfer arriving after that claims the new waiter. A
-driver therefore confirms that the hardware is idle before calling `Start()`; for example,
-`STM32SPI` returns `BUSY` unless the HAL state is `HAL_SPI_STATE_READY`.
+- When `sem_.Wait(remaining_ms)` returns `ErrorCode::TIMEOUT`, it checks `waiting_bit`:
+  - `waiting_bit == 0`: completion already cleared `state_` and posted `sem_`. The caller drains that permit via `WaitClaimedNotification(sem_)` and returns the actual `result_`.
+  - `waiting_bit == 1`: clears `waiting_bit` with CAS and returns `ErrorCode::TIMEOUT`. Later completions decrement `pending_count` without touching `sem_`.
 
-This model handles waiter ownership only; stopping DMA and the state of the caller buffer are the
-concrete driver's responsibility.
+**Persistent lifetime requirement**: `SyncOrderedCore` (and its owning `MakeSync` wrapper) is queued into `WritePort` as a `CallbackBlockHeader<ErrorCode>`. Whenever a write can time out, store the wrapper in member or `static` storage rather than a short-lived stack local destroyed on return.
 
----
+## 4. Common Mistakes
 
-## 4. Common bugs
+### 4.1 Short-Lived Local `MakeSync` Wrappers
 
-### 4.1 Hardware starts before the waiter is armed
+Constructing a temporary `MakeSync(uart.Write, std::chrono::milliseconds{100})` inside a function that can return on timeout destroys the stack frame while the queued write is still in flight. When `CompleteThunk` fires later, it accesses a dangling `SyncOrderedCore` and semaphore. Store wrappers in member or `static` storage instead.
 
-The classic bad ordering is:
+### 4.2 Treating Stale Semaphore Tokens as Current Completion
 
-1. arm hardware / start DMA / enable completion interrupt;
-2. then call `block_wait_.Start(...)`.
+If a semaphore is reused without gating ownership through `waiting_bit` or `phase_`, a leftover permit from a timed-out call can be misread as completion of the next call. Both `SyncCore` and `SyncOrderedCore` decide ownership in atomic state; the semaphore only wakes the waiter.
 
-If hardware completes quickly, ISR can arrive before a legal waiter exists to claim the notification. Arm the waiter first, then expose hardware to a completion path that may run immediately.
+### 4.3 Reporting Success Before Updating the Caller Buffer
 
-### 4.2 Treating a stale semaphore token as current completion
+On synchronous-facade read paths, reporting success while data remains in a staging buffer or writing to caller memory after timeout causes inconsistent reads. Ports and drivers must finish copying before signaling completion and finish cancel/timeout handoff before returning.
 
-If the same semaphore is reused across multiple `BLOCK` calls and the wait path only checks
-`sem->Wait(timeout) == OK`, a token left behind by the previous call can be misread as the current
-completion.
+### 4.4 Assuming Write Timeout Means Not Sent
 
-Request state must identify the owner first: the completion side of the current operation must
-have moved the wait state to `CLAIMED` (`AsyncBlockWait`'s `CLAIMED`, or the port's
-`BLOCK_CLAIMED`). The semaphore is a wakeup channel, not the request identity.
+Retrying a non-idempotent command after a write timeout can transmit it twice. Handle deduplication at the protocol layer using sequence numbers or acknowledgements.
 
-### 4.3 Returning on timeout without handling ownership
+## 5. Timeout vs. Completion Race
 
-After timeout returns, the old completion path can still mutate shared state, post the semaphore
-again, or even overwrite the ownership of a new waiter.
+| Race winner | `SyncCore` (`ReadPort`) | `SyncOrderedCore` (`WritePort`) |
+| --- | --- | --- |
+| Timeout wins | `CancelByGen(TIMEOUT)` withdraws the request, reports `TIMEOUT`, and wakes the waiter; returns `TIMEOUT` | CAS clears `waiting_bit` and returns `TIMEOUT`; queued requests finish detached and drain |
+| Completion wins | `Publish()` finishes copying first; waiter completes the handoff and returns `OK` | Completion clears `waiting_bit` and posts `sem_`; caller drains the permit and returns actual `result_` |
 
-Before returning, either cancel the software request safely or detach its waiter so late completion retires silently. If completion has already claimed the request, finish that handoff.
+A finite timeout therefore bounds the wait window rather than acting as a strict wall-clock limit; atomic state at the race decides the final result.
 
-### 4.4 Completion says success but the caller buffer is stale
+## 6. Clearing Queues and Hardware Abort
 
-This often appears in "asynchronous hardware + synchronous API" reads. Completion reports success while DMA data still lives in staging storage, or a late completion writes into caller memory after timeout.
+`ReadPort::ClearQueuedData()` discards queued bytes and returns `BUSY` while a request is active. It consumes no generation ticket, does not cancel pending reads, and does not stop UART/DMA.
 
-A correct driver therefore defines not only who gets posted, but also what state the caller-visible buffer has on successful return and who may still access it after timeout.
+Any concrete abort, reconfiguration, or reset path must stop hardware DMA, prevent old completions from accessing released storage, and settle port state itself.
 
----
+## 7. Checklist
 
-## 5. Why timeout and final result can differ
+When reviewing a synchronous I/O path that can time out, verify:
 
-When timeout races completion, two broad outcomes exist.
-
-### Timeout wins first
-
-- the waiter detaches from `PENDING`;
-- the call returns `TIMEOUT`;
-- late completion no longer wakes that caller and only retires its own state.
-
-### Completion claims first
-
-- completion changes the waiter to `CLAIMED`;
-- the bounded semaphore wait may have returned timeout right before;
-- completion ownership already belongs to this call;
-- the wait path finishes the matching post and returns the actual completion result.
-
-The timeout is therefore a wait window, not a strict wall-clock upper bound on the function. Ownership at the race decides the final result.
-
-## 6. Why `ReadPort` and `WritePort` differ
-
-A read port borrows the caller's destination. After timeout, the important guarantee is that no old completion can still touch that buffer when the call returns. It can cancel an unfinished software read and, if needed, wait for a completion path that already claimed the buffer.
-
-A write port copied the caller's source on admission, so the source buffer can be reused after the
-call returns. The timeout problem is how the old queued request retires without touching a
-semaphore owned by a call that already returned. `BLOCK_DETACHED` / `BLOCK_RETIRE_WAITING` cover
-this case.
-
-A read timeout guarantees that the destination buffer is no longer accessed after the call
-returns; a write timeout does not cancel a transfer that was already accepted.
-
-## 7. Clearing a queue and hardware abort
-
-`ReadPort::ClearQueuedData()` discards bytes already queued and returns `BUSY` with an active request. It does not cancel that request and does not stop UART/DMA.
-
-A concrete abort/reconfiguration/reset path must make its own hardware and buffers quiescent, prevent old completion from touching released storage, and finish any port/waiter handoff. Clearing software bytes is only one possible step.
-
-This is the same question as with timeout: what matters is who can still modify old state after the
-call returns.
-
-## 8. A practical checklist
-
-A `BLOCK` driver path is checked for the following points:
-
-- was the waiter armed before hardware could complete;
-- after timeout, was completion ownership detached or safely cancelled;
-- can late completion wake a caller that already returned;
-- on success, is caller-visible receive data already updated;
-- after timeout, can DMA/ISR still access caller-owned storage;
-- for writes, does the caller know the timed-out request may still execute.
+- the wrapper lives in storage that outlasts all in-flight and detached completions;
+- ownership after timeout is handled by `SyncCore` cancel handoff or `SyncOrderedCore` `waiting_bit` detach;
+- a late completion cannot wake an already-returned or reused waiter;
+- on successful read return, caller-visible buffers are already updated;
+- after a read timeout returns, no path can still access the caller buffer;
+- after a write timeout returns, callers account for the possibility that admitted bytes still transmit.

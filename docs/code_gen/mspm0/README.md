@@ -145,9 +145,9 @@ static constexpr uint32_t PD1_BUSCLK_FREQ = CPUCLK_FREQ;
 #define DMA_CH_UART0_TX_LIBXR_UART_TX 1
 // ...
 
-// DMA buffers. A UART gets 2 x N bytes for its two transmit halves; the receive side
-// runs on byte interrupts. The SPI DMA buffers are split in two halves as well; the
-// I2C driver uses polling, its buffer is the staging area for DMA transfers.
+// A UART gets two N-byte transmit buffers and receives on byte interrupts.
+// SPI has separate RX and TX buffers. I2C can use a DMA buffer for multi-segment
+// writes.
 alignas(size_t) static uint8_t uart0_tx_buf[2 * 128];
 // ...
 alignas(4) static uint8_t i2c0_buf[32];
@@ -177,12 +177,12 @@ extern "C" void app_main(void)
                          sizeof(uart0_tx_buf), 5, 128));
   // ...
 
-  // I2C: polling; the buffer stages DMA transfers.
-  static MSPM0I2C i2c0(MSPM0_I2C_INIT(I2C_0, PD0_BUSCLK_FREQ, i2c0_buf, sizeof(i2c0_buf),
-                       8), {I2C_0_BUS_SPEED_HZ});
+  // I2C: async interrupt; optional staging buffer for multi-segment DMA writes.
+  static MSPM0I2C i2c0(MSPM0_I2C_INIT(I2C_0, PD0_BUSCLK_FREQ, i2c0_buf, sizeof(i2c0_buf)),
+                       {I2C_0_BUS_SPEED_HZ});
   // ...
 
-  // SPI: DMA for transfers longer than the threshold.
+  // SPI uses DMA or FIFO interrupts for transfers above the threshold.
   static MSPM0SPI spi1(MSPM0_SPI_INIT(SPI_1, PD1_BUSCLK_FREQ, DMA_CH_SPI1_RX,
                        DMA_CH_SPI1_TX, spi1_rx_buf, sizeof(spi1_rx_buf), spi1_tx_buf,
                        sizeof(spi1_tx_buf), 3));
@@ -192,8 +192,8 @@ extern "C" void app_main(void)
   static MSPM0PWM pwm_tima1_c1(MSPM0_PWM_CH(PWM_TIMA1, 1));
 
   // Terminal on uart0
-  STDIO::read_ = uart0.read_port_;
-  STDIO::write_ = uart0.write_port_;
+  STDIO::read_ = uart0.Read.Port();
+  STDIO::write_ = uart0.Write.Port();
   static RamFS ramfs("XRobot");
   static Terminal<32, 32, 5, 5> terminal(ramfs);
   static auto terminal_task = Timer::CreateTask(terminal.TaskFun, &terminal, 10);
@@ -275,7 +275,7 @@ GPIO 引脚的 `$name` 去掉 `PIN_` 前缀后不是合法标识符时（SysConf
 
 - UART 需要发送 DMA 通道，接收默认按字节中断（`MSPM0_UART_MAIN_INIT`）。UART Extend 实例配置了接收 DMA 时按循环 DMA 接收（`MSPM0_UART_EXTEND_INIT`，接收环的字节数见 `rx_dma_buffer_size`），接收通道须为 FULL-DMA 通道；UART Main 实例的接收 DMA 通道用不上，生成器给出警告。缺少发送 DMA 的 UART 使生成报错。
 - SPI 需要一对 DMA 通道，否则生成报错；接收通道须由 RX 触发（SysConfig 的 SPI > DMA Configuration 中，DMA Event 触发选 `DL_SPI_DMA_INTERRUPT_RX`），RX timeout 触发使生成报错。
-- I2C 以轮询工作，缓冲区是 DMA 传输的中转。
+- I2C 使用异步中断工作，可选的暂存缓冲区用于多段 DMA 写入。
 
 ---
 
@@ -294,7 +294,7 @@ GPIO 引脚的 `$name` 去掉 `PIN_` 前缀后不是合法标识符时（SysConf
 | 段 | 键与默认值 | 说明 |
 | --- | --- | --- |
 | `UART` | `tx_buffer_size: 128`、`rx_buffer_size: 128`、`tx_queue_size: 5` | UART Extend 实例另有 `rx_dma_buffer_size: 128`（偶数） |
-| `I2C` | `buffer_size: 32`、`dma_enable_min_size: 8` | |
+| `I2C` | `buffer_size: 32` | 可选的多段 DMA 写暂存缓冲区；旧版 `dma_enable_min_size` 已废弃，保留时给出警告 |
 | `SPI` | `tx_buffer_size: 32`、`rx_buffer_size: 32`、`dma_enable_min_size: 3` | |
 | `PWM` | `frequency`（默认 null） | null 时不调用 `SetConfig`，见[生成的对象与命名](#生成的对象与命名) |
 | `Terminal` | `read_buff_size: 32`、`max_line_size: 32`、`max_arg_number: 5`、`max_history_number: 5` | 终端的模板参数，见[串口与终端](../stm32/uart.md) |
@@ -304,7 +304,7 @@ GPIO 引脚的 `$name` 去掉 `PIN_` 前缀后不是合法标识符时（SysConf
 以下是 bsp-mspm0g3507-mini 首次生成的 `User/libxr_config.yaml`：
 
 ```yaml
-generator: 6.0.1
+generator: 6.0.2
 terminal_source: uart0
 SPI:
   spi1:
@@ -314,10 +314,8 @@ SPI:
 I2C:
   i2c0:
     buffer_size: 32
-    dma_enable_min_size: 8
   i2c1:
     buffer_size: 32
-    dma_enable_min_size: 8
 Terminal:
   read_buff_size: 32
   max_line_size: 32

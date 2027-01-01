@@ -25,7 +25,6 @@ XRUSB 是 LibXR 中的 USB 设备协议栈。它由平台侧 USB 设备/端点�
 | HID | 支持 | 标准键盘/鼠标/手柄类可直接使用，其他类型需自行派生 |
 | UAC | 支持 | UAC1 麦克风 |
 | GSUSB | 支持（CAN/FDCAN） | 面向 Linux SocketCAN |
-| DAPLinkV1 | 支持（SWD；JTAG 需通过 `SetJtag()` 提供后端） | 面向 CMSIS-DAP v1 HID 主机工具链 |
 | DFU Runtime | 支持 | 处理运行时 `DETACH` 并延后跳转 bootloader |
 | DFU Bootloader | 支持 | 支持 `DNLOAD / UPLOAD / GETSTATUS / ABORT / CLRSTATUS / manifest` 流程 |
 | DAPLinkV2 | 支持（SWD；JTAG 需通过 `SetJtag()` 提供后端） | 面向 CMSIS-DAP v2 Bulk 主机工具链 |
@@ -49,10 +48,11 @@ XRUSB 是 LibXR 中的 USB 设备协议栈。它由平台侧 USB 设备/端点�
 | STM32 | `STM32USBDeviceDevFs` / FSDEV | 支持 | STM32F103 / STM32G431 |
 | STM32 | `STM32USBDeviceOtgFS` / `USB_OTG_FS` | 支持（Device） | STM32F401 / STM32F407 |
 | STM32 | `STM32USBDeviceOtgHS` / `USB_OTG_HS` | 支持（Device） | STM32F407 / STM32H750 |
-| ESP32-S3 | `ESP32USBDevice` / `USB_OTG_FS` | 支持（Device） | ESP32-S3 |
+| ESP32-S2 / S3 | `ESP32USBDevice` / `USB_OTG_FS` | 支持（Device） | ESP32-S3（ESP32-S2 仅编译验证） |
 | CH32 | `CH32USBDeviceFS` / `USB_DEVICE_FS` | 支持 | CH32V203 |
 | CH32 | `CH32USBOtgFS` / `USBFS` | 支持（Device） | CH32V307 / CH32V203 / CH32V208 |
 | CH32 | `CH32USBOtgHS` / `USBHS` | 支持（Device） | CH32V305 / CH32V307 |
+| HPM | `HPMUSBDevice` / USBHS | 支持（Device） | HPM5301 |
 
 ## 目录
 

@@ -59,4 +59,4 @@ auto result = dp.ReadIdCode(idcode);
 
 ## CMSIS-DAP
 
-CMSIS-DAP v1/v2 的 JTAG profile 可以通过 `SetJtag()` 绑定同一个 JTAG 后端。SWD 与 JTAG profile 的选择及 USB 端点配置见对应 [DAP v1](../xrusb/dev_stack/dap-v1.md) 和 [DAP v2](../xrusb/dev_stack/dap.md) 页面。
+CMSIS-DAP v2 的 JTAG profile 可以通过 `SetJtag()` 绑定同一个 JTAG 后端。SWD 与 JTAG profile 的选择及 USB 端点配置见 [DAP v2](../xrusb/dev_stack/dap.md) 页面。

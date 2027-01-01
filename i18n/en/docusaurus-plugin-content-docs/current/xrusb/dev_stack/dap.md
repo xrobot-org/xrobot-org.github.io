@@ -154,13 +154,13 @@ Key points:
   - `transfer_abort = false`
   - `swj_clock_hz = 1MHz` and synchronize to `swd_link`
   - SWJ shadow defaults: SWDIO=1, nRESET=1, SWCLK=0
-- Set `inited_ = true` and arm OUT reception.
+- Reset channels, atomically publish `in_ep_ref_ = data_in_` (making `IsInited()` true), wake the worker, and arm OUT reception via `TopUpReceives()`.
 
 ### 5.2 `UnbindEndpoints(endpoint_pool, in_isr)`
 
 Key points:
 
-- Clear runtime flags and close the SWD backend.
+- Atomically clear `in_ep_ref_`, reset channels, request USB abort and wake the worker, and close the debug-port backend.
 - Close and release IN/OUT endpoints back to the pool.
 - Reset shadow defaults (SWDIO=1, nRESET=1, SWCLK=0).
 

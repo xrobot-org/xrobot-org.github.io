@@ -38,11 +38,11 @@ The current CDC stack consists of the following header files (source code is inc
 `CDCBase` does not implement a data path directly; derived classes must implement:
 
 ```cpp
-virtual void OnDataOutComplete(bool in_isr, ConstRawData& data) = 0;
-virtual void OnDataInComplete(bool in_isr, ConstRawData& data) = 0;
+virtual void OnDataOutComplete(bool in_isr, const Endpoint::Completion& completion) = 0;
+virtual void OnDataInComplete(bool in_isr, const Endpoint::Completion& completion) = 0;
 ```
 
-These hooks are triggered by endpoint transfer completion, and dispatched after an `inited_` guard via `CDCBase`’s static trampoline.
+These hooks are triggered by endpoint transfer completion and dispatched by `CDCBase`'s static trampolines after verifying the bound endpoint pointer (`data_out_ != nullptr` / `data_in_ != nullptr`).
 
 ### `LibXR::USB::CDCUart`
 
@@ -215,32 +215,25 @@ struct SerialStateNotification
 
 ### Binding Endpoints
 
-Key actions in `CDCBase::BindEndpoints(endpoint_pool, start_itf_num, in_isr)`:
+Key actions in `CDCBase::BindEndpoints(pool, first_interface, in_isr)`:
 
-- Clear `control_line_state_`
-- Request three endpoints from `EndpointPool` and `Configure` them
-- Fill the descriptor block for IAD, Communication Interface, Data Interface, and endpoint descriptors
-- Pass the descriptor block to the device framework via `SetData(RawData{...})` to be stitched into the configuration descriptor
-- Register transfer-complete callbacks for Data OUT / Data IN endpoints
-- Set `inited_ = true`
-- Start pre-receiving on Data OUT: `ep_data_out_->Transfer(ep_data_out_->MaxPacketSize())`
+- Acquire and configure the Data IN, Data OUT, and notification IN endpoints from `EndpointPool` (rolling back immediately on any failure)
+- Verify the notification endpoint's `MaxTransferSize() >= sizeof(SerialStateNotification)`
+- Record `comm_interface_ = first_interface` and clear `control_line_state_`
+- Register completion callbacks on Data OUT, Data IN, and notification IN (configuration descriptors are emitted separately in `WriteConfigurationDescriptor`)
 
 Notes:
 
-- The pre-receive length uses `MaxPacketSize()` as the first receive length to enter the continuous receive loop quickly
-- `CDCBase` does not buffer received data; derived classes must consume the data in `OnDataOutComplete` and restart the OUT transfer (or restart according to their own strategy)
+- `CDCBase` itself neither arms OUT reception nor buffers received payloads; derived classes arm reception after `CDCBase::BindEndpoints` returns `OK` (for example `CDCUart::BindEndpoints` calls `ArmRx()` and drains pre-bind writes via `PumpTx()`), release lent slots (`ReleaseSlot`) in `OnDataOutComplete`, and re-arm reception.
 
 ### Unbinding Endpoints
 
-Key actions in `CDCBase::UnbindEndpoints(endpoint_pool, in_isr)`:
+Key actions in `CDCBase::UnbindEndpoints(pool, in_isr)`:
 
-- Set `inited_ = false`
 - Clear `control_line_state_`
-- Close three endpoints and clear active length
-- Return endpoints to the `EndpointPool`
-- Set endpoint pointers to null
+- Unbind all three endpoints: each endpoint pointer is cleared before `Close` (so `ABORTED` completions delivered during `Close` observe an unbound pointer and return), then closed and returned to `EndpointPool`
 
-`CDCUart::UnbindEndpoints()` calls `CDCBase::UnbindEndpoints()` and then only clears the ZLP flag and the receive-pause state (`recv_pause_` / `pending_data_`); data still in the TX queue is kept, and pending writes are not finished with an error.
+`CDCUart::UnbindEndpoints()` calls `CDCBase::UnbindEndpoints()`, releases any held RX slots (`ReleaseSlot`), and checks the front TX write request: if it was partially consumed (`IsPartiallyConsumed()`), it fails that front request with `ErrorCode::FAILED`; unconsumed queued writes remain pending for the next bind.
 
 An upper layer that has to work across disconnects and reconnects therefore manages the connection state and wait times itself, and makes sure that no callback chain still uses the related objects before they are destroyed.
 

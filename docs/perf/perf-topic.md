@@ -8,7 +8,7 @@ sidebar_position: 3
 
 ROS 2 与 LibXR 在图像消息链路上的延迟和 CPU 占用对比见 [LibXR 与 ROS 2 的延迟对比基准](https://github.com/Jiu-xiao/FuckingRosLatency)，其中 ROS 2 的 intra-process 通信对应 LibXR 的普通 `Topic`，多进程 pub/sub 对应 `LibXR::LinuxSharedTopic`。
 
-LibXR 仓库在 `test/automatic/middleware/message/topic/` 中包含 `LinuxSharedTopic` 的主机侧基准，分别覆盖：
+LibXR 仓库在 `test/middleware/test_linux_shm_topic.cpp` 中包含 `LinuxSharedTopic` 的主机侧测试与基准，分别覆盖：
 
 - `bench_standard.cpp`：连续发布，统计发布速率、接收延迟和错误计数；
 - `bench_latency.cpp`：每条消息等待接收确认后再继续，统计单条交接延迟；

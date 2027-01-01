@@ -11,17 +11,13 @@ This chapter covers the general-purpose data structures LibXR uses for task sche
 ## Features
 
 - Interfaces are platform-independent.
-- Capacity is fixed at construction. `SPSCQueue`, `MPMCQueue` and `Stack` allocate their storage at construction; `Queue` and `ObjectPool` can use caller-provided storage and `DoubleBuffer` uses only caller-provided storage; nodes of `List`, `LockFreeList` and `RBTree` are owned by the caller. Reads and writes after construction do not allocate.
-- `Stack`, `List` and `RBTree` use a mutex and cannot be used in interrupts; `SPSCQueue` and `LockFreeList` are lock-free; `MPMCQueue` supports multiple producers and consumers.
+- Capacity is fixed at construction. `SPSCQueue` and `SlotPool` allocate their storage at construction; `ObjectPool` can use internal or caller-provided storage, `DoubleBuffer` uses only caller-provided storage, and the three slots of `LatestSnapshot` are constructed inline with the object; nodes of `LockFreeList` and `RBTree` are owned by the caller. Reads and writes after construction do not allocate.
+- `SPSCQueue`, `LatestSnapshot`, and `LockFreeList` are lock-free; `SlotPool` supports concurrent producers and consumers across tasks and normal interrupts; `ObjectPool` pairs single-acquirer writes with concurrent multi-reader releases; `RBTree` has no internal lock and requires external synchronization when shared across threads or task/ISR contexts.
 
 ## Contents
 
-- [Queue (ordinary FIFO)](./queue.md)
 - [SPSCQueue](./spsc_queue.md)
-- [MPMCQueue](./mpmc_queue.md)
 - [SlotPool](./slot_pool.md)
-- [Stack](./stack.md)
-- [List](./list.md)
 - [LockFreeList](./lockfree_list.md)
 - [ObjectPool](./object_pool.md)
 - [LatestSnapshot](./latest_snapshot.md)

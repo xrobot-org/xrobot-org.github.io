@@ -10,7 +10,7 @@ sidebar_position: 2
 
 - ISR -> thread;
 - producer thread -> consumer thread;
-- `Topic::QueuedSubscriber` -> one consumer.
+- `Topic::Callback` forwarding into `SPSCQueue` -> one consumer.
 
 ## Basic Usage
 
@@ -66,22 +66,35 @@ These two require `T` to be trivially copyable and trivially destructible; `SPSC
 
 ## Role in the Message System
 
-Current `Topic::QueuedSubscriber` uses `SPSCQueue`:
+When a single-publisher `Topic` needs to buffer every publish for one consumer, register a `Topic::Callback` that pushes into `SPSCQueue`:
 
 ```cpp
 auto topic = LibXR::Topic::CreateTopic<float>("temperature");
 LibXR::SPSCQueue<float> queue(8);
-auto sub = LibXR::Topic::QueuedSubscriber(topic, queue);
+auto cb = LibXR::Topic::Callback::Create(
+    [](bool, LibXR::SPSCQueue<float>* q, const float& data)
+    {
+      (void)q->Push(data);
+    },
+    &queue);
+topic.RegisterCallback(cb);
 ```
 
-It can also queue timestamped `Topic::Message<T>`:
+To queue the publish timestamp alongside the payload, accept `Topic::MessageView<float>` and push `Topic::Message<float>`:
 
 ```cpp
 LibXR::SPSCQueue<LibXR::Topic::Message<float>> queue(8);
-auto sub = LibXR::Topic::QueuedSubscriber(topic, queue);
+auto cb = LibXR::Topic::Callback::Create(
+    [](bool, LibXR::SPSCQueue<LibXR::Topic::Message<float>>* q,
+       const LibXR::Topic::MessageView<float>& msg)
+    {
+      (void)q->Push(LibXR::Topic::Message<float>{msg.timestamp, *msg.data});
+    },
+    &queue);
+topic.RegisterCallback(cb);
 ```
 
-If the queue is full, that publish is dropped immediately instead of blocking the publisher.
+When the queue is full, `Push()` returns `ErrorCode::FULL` immediately without blocking the publisher.
 
 ## Selection Rule
 
@@ -91,4 +104,4 @@ Use `SPSCQueue` when all of the following are true:
 - there is exactly one consumer;
 - the one-way topology should be explicit in the type.
 
-If either side has more than one context, use `MPMCQueue`.
+When multiple producers or consumers share a small message pool, use [`SlotPool`](./slot_pool.md).

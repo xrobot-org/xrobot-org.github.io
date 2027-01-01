@@ -4,23 +4,28 @@ title: PWM
 sidebar_position: 8
 ---
 
-# PWM (Pulse-Width Modulation)
+# PWM (Pulse Width Modulation)
 
-`LibXR::PWM` provides a platform-independent interface for PWM signal control, used for adjusting the duty cycle of peripherals such as LEDs, motors, etc.
+`LibXR::PWM` provides a platform-independent PWM control interface for peripherals driven by duty cycle modulation, such as LEDs and motors.
 
 ## Interface Definition
 
 ```cpp
 class PWM {
-public:
-  struct Configuration {
-    uint32_t frequency;  // PWM frequency (Hz)
+ public:
+  enum class Polarity : uint8_t {
+    ACTIVE_HIGH,  // Active high output
+    ACTIVE_LOW    // Active low output
   };
 
-  // Set the duty cycle, range: 0.0 ~ 1.0
+  struct Configuration {
+    uint32_t frequency;  // PWM frequency in Hz
+  };
+
+  // Set duty cycle in [0.0, 1.0]
   virtual ErrorCode SetDutyCycle(float value) = 0;
 
-  // Set PWM parameters (e.g., frequency)
+  // Configure PWM parameters (such as frequency)
   virtual ErrorCode SetConfig(Configuration config) = 0;
 
   // Enable PWM output
@@ -33,12 +38,13 @@ public:
 
 ## Feature Summary
 
-- Abstracts duty cycle adjustment and frequency configuration;  
-- Unified interface suitable for controlling LEDs, motors, buzzers, etc.;  
-- Provides enable and disable methods for state control and power management;  
-- Platform-specific logic handles signal output, while upper layers use a consistent interface.
+- Abstracts duty cycle modulation and frequency configuration;
+- Defines unified `PWM::Polarity` (`ACTIVE_HIGH` / `ACTIVE_LOW`) shared by `HPMPWM`, `CH32PWM`, and `ESP32PWM`;
+- Suitable for LEDs, motors, buzzers, and similar actuators;
+- Provides enable/disable control for state management and power saving.
 
 ## Notes
 
-- `SetDutyCycle(float value)` currently documents the common `0.0 ~ 1.0` duty-cycle expression only at the interface-comment level; if a specific backend clamps, quantizes, or rejects out-of-range values, that behavior remains backend-specific.
-- `Configuration` currently contains only `frequency`; duty cycle is not configured through `SetConfig()`, but through the separate `SetDutyCycle()` path.
+- `SetDutyCycle(float value)` accepts values in `0.0` to `1.0`, representing the fraction of one period spent in the active level (`ACTIVE_HIGH` = high level, `ACTIVE_LOW` = low level).
+- `HPMPWM`, `CH32PWM`, and `ESP32PWM` all accept `PWM::Polarity` in their constructors (`HPMPWM` and `ESP32PWM` default to `PWM::Polarity::ACTIVE_HIGH`).
+- `Configuration` currently contains only `frequency`; duty cycle is updated separately via `SetDutyCycle()`.

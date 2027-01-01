@@ -44,8 +44,9 @@ Python 仓库：
 
 LibXR：
 
-- `test/automatic/` 按被测接口组织，源文件路径去掉扩展名就是测试目录，例如 `src/core/libxr_pipe.hpp` 对应 `automatic/core/libxr_pipe/`。需要具体系统或外设的测试放在 `test/manual/`。
-- 结果用 `TEST_ASSERT` 检查；新测试在 `automatic/CMakeLists.txt` 中列出源文件，并接入 `main.cpp` 或已有入口。详见仓库的 [test/README.md](https://github.com/xrobot-org/libxr/blob/master/test/README.md)。
+- `test/` 按验证对象划分为单层领域目录：`core/`、`structure/`、`system/`、`utils/`、`middleware/`、`driver/`、`usb/`、`debug/`、`config/`、`support/` 和 `manual/`（真实外设与目标 RTOS 手动测试）。
+- 常规自动测试分为五个主程序：`xr_test_core`、`xr_test_driver`、`xr_test_middleware`、`xr_test_usb` 和 `xr_test_debug`，用例表声明在 `support/main_core.cpp` 及各领域目录的 `main.cpp` 中。独立或耗时用例以 `--direct-case` 注册为具名 CTest，`xr_test_terminal` 以 `--group terminal` 运行终端交互分组；本地筛选时使用 `--case`、`--exclude-case`、`--group`、`--exclude-group`。
+- 结果用 `TEST_ASSERT` 检查；新测试在 `test/CMakeLists.txt` 中显式列出源文件，并用 `LibXRTest::Case<Fn>(group, name, opts)` 注册到对应主程序的用例表。详见仓库的 [test/README.md](https://github.com/xrobot-org/libxr/blob/master/test/README.md)。
 
 ## 注释
 
@@ -64,7 +65,7 @@ LibXR：
 
 ## 专项验证
 
-- 新增或大幅修改跨上下文并发算法时，附带有限范围内的机械穷举或模型检查结果（按待验证性质选用 GenMC、TLC、SPIN、CBMC 或缩窄位宽脚本），写明模型与源码的对应关系、检查范围和故意改坏后的负向对照，并将查出的反例补进 `test/automatic/`。调用已有并发原语的普通改动直接使用原语本身的测试。
+- 新增或大幅修改跨上下文并发算法时，附带有限范围内的机械穷举或模型检查结果（按待验证性质选用 GenMC、TLC、SPIN、CBMC 或缩窄位宽脚本），写明模型与源码的对应关系、检查范围和故意改坏后的负向对照，并将查出的反例补进 `test/` 对应领域目录。调用已有并发原语的普通改动直接使用原语本身的测试。
 - 修改带超时、取消、重入或恢复分支的状态机（如 USB 端点或异步端口）时，写明受影响的状态转移，并在 `ctest` 中测试执行到一半插入关闭或重配事件的情况。需要独立验证时对照参考模型检查。
 - 改动强符号中断函数、`--wrap` 拦截函数或 `-fno-lto` 垫片时，在最终的 ELF 和 `.map` 文件中确认目标 `.o` 已被链接、中断向量指向预期函数、编译器辅助函数调用解析到垫片（有 LTO 配置时同时对比 LTO 与非 LTO 结果）。
 - 改动引入全局对象、文件级静态变量或 `inline` 变量时，核查 `.init_array`、局部静态初始化与 `atexit` 注册。为了缩减固件体积拆开模板或调整热路径时，用同一套工具链和编译开关对比链接前后的 `.text`、`.rodata`、`.data`（Flash 与 RAM 占用）和 `.bss` 大小；涉及虚函数调用或内联边界时在真实调用点查看反汇编。

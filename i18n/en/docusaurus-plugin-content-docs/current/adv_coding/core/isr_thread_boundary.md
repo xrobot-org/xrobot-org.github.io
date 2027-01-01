@@ -7,7 +7,7 @@ sidebar_position: 2
 # ISR, Callback, and Thread Boundaries
 
 For the basic background, see [Design Concepts](/docs/concept),
-[ASync](/docs/basic_coding/system/async), and
+[Thread](/docs/basic_coding/system/thread), and
 [Semaphore](/docs/basic_coding/system/semaphore). This page describes how work is divided between
 ISRs, callbacks, and threads.
 
@@ -23,7 +23,7 @@ mismatches, and interference between timeouts, resets and late completions.
 flowchart LR
   ISR["Hard ISR / DMA IRQ"] -->|"hardware handoff & post"| CB["FromCallback(..., in_isr)"]
   CB -->|"disallowed when in_isr = true"| NO["No Mutex / No BLOCK Wait"]
-  CB -->|"Lock-free / PostFromCallback / ASync"| TH["Worker Thread"]
+  CB -->|"Lock-free / PostFromCallback"| TH["Worker Thread"]
   TH -->|"Mutex / Semaphore / BLOCK"| PROC["Protocol Parse & Business Logic"]
 ```
 
@@ -65,9 +65,9 @@ ordinary callbacks.
 Using `BLOCK` inside an ISR is an error. `BLOCK` always ends in a wait path such as
 `sem->Wait(...)`, and waiting in an ISR breaks the boundary above, so an ISR only submits, switches
 state and posts, and waiting for a result happens only in thread context.
-`Operation::UpdateStatus()` uses `PostFromCallback(in_isr)` so that the completion notification can be
-sent from an ISR; this concerns only the notifying side, and the `BLOCK` wait still happens only in a
-thread.
+Synchronous wrappers (`SyncCore` / `SyncOrderedCore` behind `MakeSync`) call `PostFromCallback(in_isr)`
+from their completion callback so the wake-up notification can be sent from an ISR; this concerns only
+the notifying side, and the wait still happens only in a thread.
 
 ## Paths that need only the latest value
 
@@ -78,13 +78,13 @@ a deep queue feeds outdated but still valid data into the following computation.
 state their contract explicitly, for example "data older than two control periods must not be used",
 "`drop_oldest` is allowed", "overflow / drop counters must be exposed".
 
-## Where `ASync` fits
+## Pairing worker threads with `SerializedService`
 
-`ASync` is the common submission interface in this division: a callback or ISR performs only the
-short handoff and passes the remaining work to `ASync` with `AssignJobFromCallback(job, in_isr)`. On
-systems with threads a worker thread runs the job; on systems without threads
-(`LIBXR_NOT_SUPPORT_MUTI_THREAD`) a software Timer runs it in normal context, and a long job delays
-other callbacks on the same Timer.
+Once a callback or ISR finishes its short handoff, follow-up work takes one of two paths: work that
+may block or run longer wakes a dedicated worker `Thread` via `Semaphore::PostFromCallback(in_isr)`
+to drain a queue or mailbox, whereas non-blocking state-machine progress (such as advancing UART TX/RX)
+coalesces triggers through [`SerializedService`](/docs/basic_coding/utils/serialized-service) so a single
+caller drains pending events without reentrant overlap.
 
 ## Choosing where work runs
 

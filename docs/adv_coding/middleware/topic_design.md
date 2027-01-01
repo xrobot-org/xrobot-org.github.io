@@ -20,8 +20,7 @@ flowchart LR
   MTX --> LIST
   LIST --> S1["SyncSubscriber (Semaphore)"]
   LIST --> S2["ASyncSubscriber (状态块)"]
-  LIST --> S3["QueuedSubscriber (SPSCQueue)"]
-  LIST --> S4["Callback / Server"]
+  LIST --> S3["Callback / Server"]
 ```
 
 ## `Block` 的角色
@@ -40,11 +39,11 @@ flowchart LR
 
 ## 订阅者为什么分类型
 
-订阅者分成同步、异步、队列、回调四种，是因为它们对应四种不同的消费方式。`SyncSubscriber` 在新数据到达时唤醒等待的线程；`ASyncSubscriber` 发起等待后由下一次发布填充本地缓冲区，订阅方稍后查询并取走；`QueuedSubscriber` 把每次发布写入队列；回调订阅在发布时立即执行回调。如果合并成一个统一接口，要么只能取最保守的子集，要么把大量分支判断留到运行期。
+订阅者分成同步、异步、回调三种，是因为它们对应三种不同的消费方式。`SyncSubscriber` 在新数据到达时唤醒等待的线程；`ASyncSubscriber` 发起等待后由下一次发布填充本地缓冲区，订阅方稍后查询并取走；回调订阅在发布时立即执行回调（需要排队缓冲时，由回调按拓扑推入 `SPSCQueue` 或 `SlotPool`）。如果合并成一个统一接口，要么只能取最保守的子集，要么把大量分支判断留到运行期。
 
 ## 分发方式
 
-`Topic` 在发布时按订阅方式分发数据：各类订阅者都挂在 `Block` 的 `LockFreeList` 上，同步订阅用 `Semaphore` 唤醒，异步订阅使用自身的状态块，队列订阅写入 `SPSCQueue`，回调订阅直接执行回调。它适合进程内的模块交接、日志分发和状态广播。进程间共享大 payload、明确的队列满策略或零拷贝共享槽位由 `LinuxSharedTopic<T>` 提供。
+`Topic` 在发布时按订阅方式分发数据：各类订阅者都挂在 `Block` 的 `LockFreeList` 上，同步订阅用 `Semaphore` 唤醒，异步订阅使用自身的状态块，回调订阅直接执行回调。它适合进程内的模块交接、日志分发和状态广播。进程间共享大 payload、明确的队列满策略或零拷贝共享槽位由 `LinuxSharedTopic<T>` 提供。
 
 ## `WaitTopic` 和 domain
 

@@ -99,14 +99,14 @@ HID 基类贡献 1 个 HID 接口，不使用 IAD：
 3. 若构造时启用了 `enable_out_endpoint`：申请 Interrupt OUT，按 `RX_REPORT_LEN` 配置
 4. 生成并提交配置描述符块（Interface + HID Descriptor + Endpoint Descriptors）
 5. 注册端点完成回调（IN 必选；OUT 可选）
-6. 若启用 OUT：启动首次 OUT 接收（之后每次完成会自动 re-arm）
-7. 置 `inited_ = true`
+6. 原子发布 `sender_ep_ = in_ep_`（供发送路径借槽校验）
+7. 若启用 OUT：启动首次 OUT 接收（之后每次完成会自动 re-arm）
 
 ### 3.2 Unbind（释放）
 
 解绑阶段通常完成：
 
-- 清 `inited_`，关闭并归还 IN/OUT 端点到 `EndpointPool`
+- 先原子清空 `sender_ep_`，再关闭并归还 IN/OUT 端点到 `EndpointPool`
 - 端点指针置空
 
 ---

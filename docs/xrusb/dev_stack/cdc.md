@@ -38,11 +38,11 @@ sidebar_position: 1
 `CDCBase` 不直接实现数据通路；派生类需要实现：
 
 ```cpp
-virtual void OnDataOutComplete(bool in_isr, ConstRawData& data) = 0;
-virtual void OnDataInComplete(bool in_isr, ConstRawData& data) = 0;
+virtual void OnDataOutComplete(bool in_isr, const Endpoint::Completion& completion) = 0;
+virtual void OnDataInComplete(bool in_isr, const Endpoint::Completion& completion) = 0;
 ```
 
-回调由端点传输完成触发，并由 `CDCBase` 的静态 trampoline 做 `inited_` 防护后分发。
+回调由端点传输完成触发，并由 `CDCBase` 的静态 trampoline 检查端点指针非空（`data_out_ != nullptr` / `data_in_ != nullptr`）后分发。
 
 ### `LibXR::USB::CDCUart`
 
@@ -215,32 +215,25 @@ struct SerialStateNotification
 
 ### 绑定端点
 
-`CDCBase::BindEndpoints(endpoint_pool, start_itf_num, in_isr)` 的关键行为：
+`CDCBase::BindEndpoints(pool, first_interface, in_isr)` 的关键行为：
 
-- 清零 `control_line_state_`
-- 通过 `EndpointPool` 申请三个端点并完成 `Configure`
-- 填充 IAD、Communication Interface、Data Interface 与端点描述符块
-- 将描述符块通过 `SetData(RawData{...})` 交给设备框架拼入配置描述符
-- 注册 Data OUT / Data IN 端点传输完成回调
-- 设置 `inited_ = true`
-- 启动 Data OUT 预接收：`ep_data_out_->Transfer(ep_data_out_->MaxPacketSize())`
+- 通过 `EndpointPool` 申请并配置 Data IN、Data OUT 与通知 IN 三个端点（任一失败立即回滚已绑端点）
+- 校验通知端点 `MaxTransferSize() >= sizeof(SerialStateNotification)`
+- 记录 `comm_interface_ = first_interface` 并清零 `control_line_state_`
+- 注册 Data OUT、Data IN 与通知 IN 端点的完成回调（配置描述符块由 `WriteConfigurationDescriptor` 填充输出）
 
 提示：
 
-- OUT 端点预接收长度此处使用 `MaxPacketSize()` 作为首包接收长度，用于尽快进入持续接收循环
-- `CDCBase` 不对收到的数据做缓存；派生类需在 `OnDataOutComplete` 中消费并重启 OUT 传输（或按自身策略重启）
+- `CDCBase` 自身不直接挂起 OUT 接收，也不缓存收到的数据；派生类在 `CDCBase::BindEndpoints` 返回 `OK` 后挂起接收（如 `CDCUart::BindEndpoints` 调用 `ArmRx()` 并通过 `PumpTx()` 发送绑定前积压的数据），并在 `OnDataOutComplete` 消费完成后归还槽位（`ReleaseSlot`）及续挂接收。
 
 ### 解绑端点
 
-`CDCBase::UnbindEndpoints(endpoint_pool, in_isr)` 的关键行为：
+`CDCBase::UnbindEndpoints(pool, in_isr)` 的关键行为：
 
-- `inited_ = false`
 - 清零 `control_line_state_`
-- 关闭三端点、清零 active length
-- 将端点归还给 `EndpointPool`
-- 置端点指针为空
+- 依次解绑三个端点：先将端点成员指针置空（`Close` 期间交付的 `ABORTED` 完成回调见到空指针即直接返回），再关闭端点并归还给 `EndpointPool`
 
-`CDCUart::UnbindEndpoints()` 在调用 `CDCBase::UnbindEndpoints()` 之后，只清除零长度包标志和接收暂停状态（`recv_pause_` / `pending_data_`）；发送队列中尚未发出的数据保留，挂起的写请求不会以错误码结束。
+`CDCUart::UnbindEndpoints()` 在调用 `CDCBase::UnbindEndpoints()` 后，归还暂存的已接收 OUT 槽位（`ReleaseSlot`），并检查写端口队首请求：若队首请求已被部分消费（`IsPartiallyConsumed()`），以 `ErrorCode::FAILED` 结束该请求；尚未开始消费的排队写请求保留，待下次重连绑定后继续发送。
 
 因此，需要跨断开/重连工作的上层应自己管理连接状态与等待时长，并在销毁相关对象前确保不再有回调链继续使用它们。
 

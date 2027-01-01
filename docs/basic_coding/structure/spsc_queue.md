@@ -12,7 +12,7 @@ sidebar_position: 2
 - 另一个上下文负责 `Pop`；
 - 中间不再引入额外锁。
 
-典型场景包括：ISR -> 线程、采集线程 -> 处理线程、`Topic::QueuedSubscriber` -> 消费线程。
+典型场景包括：ISR -> 线程、采集线程 -> 处理线程、`Topic::Callback` 入队 -> 单一消费线程。
 
 ## 基本用法
 
@@ -68,22 +68,35 @@ queue.Pop(value);
 
 ## 在消息系统里的位置
 
-当前 `Topic::QueuedSubscriber` 只接受 `SPSCQueue`：
+单发布者 `Topic` 需要保留每次发布的历史时，可在 `Topic::Callback` 中把数据推入 `SPSCQueue`：
 
 ```cpp
 auto topic = LibXR::Topic::CreateTopic<float>("temperature");
 LibXR::SPSCQueue<float> queue(8);
-auto sub = LibXR::Topic::QueuedSubscriber(topic, queue);
+auto cb = LibXR::Topic::Callback::Create(
+    [](bool, LibXR::SPSCQueue<float>* q, const float& data)
+    {
+      (void)q->Push(data);
+    },
+    &queue);
+topic.RegisterCallback(cb);
 ```
 
-也可以接收带时间戳的 `Topic::Message<T>`：
+需要连同时间戳入队时，可订阅 `Topic::MessageView<float>` 并写入 `SPSCQueue<Topic::Message<float>>`：
 
 ```cpp
 LibXR::SPSCQueue<LibXR::Topic::Message<float>> queue(8);
-auto sub = LibXR::Topic::QueuedSubscriber(topic, queue);
+auto cb = LibXR::Topic::Callback::Create(
+    [](bool, LibXR::SPSCQueue<LibXR::Topic::Message<float>>* q,
+       const LibXR::Topic::MessageView<float>& msg)
+    {
+      (void)q->Push(LibXR::Topic::Message<float>{msg.timestamp, *msg.data});
+    },
+    &queue);
+topic.RegisterCallback(cb);
 ```
 
-队满时，这次发布会直接丢弃，不会阻塞发布者。
+队满时 `Push()` 返回 `ErrorCode::FULL`，不会阻塞发布者。
 
 ## 选择建议
 
@@ -93,4 +106,4 @@ auto sub = LibXR::Topic::QueuedSubscriber(topic, queue);
 - 消费者只有一个；
 - 需要在类型上明确这条单向拓扑。
 
-任一侧不止一个时使用 `MPMCQueue`。
+多生产者或多消费者共享小容量消息槽时使用 [`SlotPool`](./slot_pool.md)。

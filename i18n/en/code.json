@@ -945,7 +945,7 @@
     "message": "Async"
   },
   "showcase.topic.lane.queue": {
-    "message": "Queued"
+    "message": "Callback → Queue"
   },
   "showcase.topic.sync.wait": {
     "message": "In Wait() for the next message"
@@ -1071,7 +1071,7 @@
     "message": "Each subscriber receives a {d} descriptor"
   },
   "showcase.topic.caption.topic": {
-    "message": "One publish walks the subscriber list: a sync subscriber waiting in Wait() is woken with its own copy, an async subscriber gets a copy after StartWaiting(), a queued subscriber gets a copy in its queue, and a callback reads the publisher's data directly."
+    "message": "One publish walks the subscriber list: a sync subscriber waiting in Wait() is woken with its own copy, an async subscriber gets a copy after StartWaiting(), a queuing callback pushes a copy into its SPSCQueue, and an in-place callback reads the publisher's data directly."
   },
   "showcase.topic.caption.shared": {
     "message": "The publisher writes the data into a shared-memory slot; subscribers receive only the slot number and read the same memory. When every subscriber has released it, the reference count reaches zero and the slot returns to the free queue."

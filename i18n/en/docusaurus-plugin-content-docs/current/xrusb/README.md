@@ -25,7 +25,6 @@ XRUSB is the USB device stack inside LibXR. It is built from platform-side USB d
 | HID | supported | keyboard / mouse / gamepad paths are ready to use; other HID types should derive their own class |
 | UAC | supported | UAC1 microphone |
 | GSUSB | supported (CAN/FDCAN) | oriented toward Linux SocketCAN |
-| DAPLinkV1 | supported (SWD; JTAG once a backend is set with `SetJtag()`) | oriented toward CMSIS-DAP v1 HID host tooling |
 | DFU Runtime | supported | handles runtime `DETACH` and deferred jump to bootloader |
 | DFU Bootloader | supported | supports `DNLOAD / UPLOAD / GETSTATUS / ABORT / CLRSTATUS / manifest` flows |
 | DAPLinkV2 | supported (SWD; JTAG once a backend is set with `SetJtag()`) | oriented toward CMSIS-DAP v2 bulk host tooling |
@@ -49,10 +48,11 @@ Additional notes:
 | STM32 | `STM32USBDeviceDevFs` / FSDEV | supported | STM32F103 / STM32G431 |
 | STM32 | `STM32USBDeviceOtgFS` / `USB_OTG_FS` | supported (Device) | STM32F401 / STM32F407 |
 | STM32 | `STM32USBDeviceOtgHS` / `USB_OTG_HS` | supported (Device) | STM32F407 / STM32H750 |
-| ESP32-S3 | `ESP32USBDevice` / `USB_OTG_FS` | supported (Device) | ESP32-S3 |
+| ESP32-S2 / S3 | `ESP32USBDevice` / `USB_OTG_FS` | supported (Device) | ESP32-S3 (ESP32-S2 compile-only) |
 | CH32 | `CH32USBDeviceFS` / `USB_DEVICE_FS` | supported | CH32V203 |
 | CH32 | `CH32USBOtgFS` / `USBFS` | supported (Device) | CH32V307 / CH32V203 / CH32V208 |
 | CH32 | `CH32USBOtgHS` / `USBHS` | supported (Device) | CH32V305 / CH32V307 |
+| HPM | `HPMUSBDevice` / USBHS | supported (Device) | HPM5301 |
 
 ## Contents
 

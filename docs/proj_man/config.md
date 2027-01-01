@@ -49,6 +49,7 @@ modules:
           task_stack_depth: 1536
 settings:
   monitor_sleep_ms: 1000
+  stoppable: false
 ```
 
 顶层只允许 `modules`、`settings`、`constexprs`、`constexpr_namespace`、`constexpr_includes`。
@@ -133,13 +134,18 @@ User/xrobot.yaml: status_led.args.led: LED_X 既不是 XR_REGISTER 名字，也�
 
 模块新版本增减字段或参数后运行 `xrobot sync`：新增的写入源码默认值，删除的去掉，已有的值保持不变。新增的默认值是按位置的初始化器时写成原生列表（`gains: [0.5, 1.5]`），是指定初始化器时写成原生映射（`keep: {k: 2, on: true}`），不再带引号；索引之外或转不回原文的值保留为单引号字符串。`xrobot setup --update` 会自动执行这一步。
 
+解析结构体字段时，会完整保留数组字段的维度和默认值、指针及成员指针声明符，以及嵌套字段的带类型空初始化器（如 `Inner{}`）。自动展开参数时，字段或聚合参数的默认值必须独立于同一对象的非静态成员：`xrobot instance add`、`xrobot sync` 补字段和 `xrobot check-module` 遇到引用 `this` 或未限定的非静态字段/成员函数（含 Lambda 捕获和函数体中的引用）会报错；Lambda 中需要补限定或替换模板实参且绑定无法确认的名字也会被保守拒绝。模块作者可以使用独立常量作为默认值；手写配置时，可显式填写各字段的值，或用单个 C++ 表达式替换对应映射（例如 `param: Param{}` 或嵌套字段 `inner: Inner{}`）。
+
 ### 常量
 
 `constexprs` 中的每项生成 `inline constexpr <type> <名字> = <value>;`，位于 `constexpr_namespace` 命名空间中，配置里用 `命名空间::名字` 引用。常量之间可以互相引用；类型所需的头文件写在 `constexpr_includes`。
 
 ### settings
 
-`settings` 只有 `monitor_sleep_ms`：主循环每轮调用完 `OnMonitor()` 后休眠的毫秒数，默认 1000。
+| 键 | 含义 | 默认值 |
+| --- | --- | --- |
+| `monitor_sleep_ms` | 主循环每轮调用完 `OnMonitor()` 后休眠的毫秒数（无符号 32 位十进制整数） | `1000` |
+| `stoppable` | 是否生成可停止的 `XRobotMain`（`true` 或 `false`）；开启后的循环与逆序析构语义见[主函数生成](./gen_main.md#可停止模式settingsstoppable-true) | `false` |
 
 ---
 

@@ -19,7 +19,7 @@ packet[4] = LibXR::CRC8::Calculate(packet, 4);
 bool valid = LibXR::CRC8::Verify(packet, sizeof(packet));
 ```
 
-查找表在编译期生成，存放在只读数据段，使用前不需要初始化，多个线程或中断同时首次调用也不会互相干扰。查找表可以通过各类的 `tab_` 读取，类型是 `std::array<uintN_t, 256>`。
+查找表在编译期生成，存放在只读数据段，使用前不需要初始化，多个线程或中断同时首次调用也不会互相干扰。查找表可以通过各类的 `TABLE` 读取，类型是 `static constexpr std::array<uintN_t, 256>`。
 
 ## 参数
 

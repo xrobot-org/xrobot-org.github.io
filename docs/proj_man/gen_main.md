@@ -119,6 +119,22 @@ xrobot gen --no-line-directives           # 不写 #line 指令
 - 文件末尾的 `// xrobot:` 行记录配置、生成时读取的全部输入（lock、入口源文件、模块头文件）和这些输入内容的摘要。LibXR 的 CMake 逐行匹配它们，与位置无关；摘要只取决于输入，与头文件本身的文本无关。模块头文件的 `depends` 行按相对路径的写法逐字符比较排序（大写字母在小写字母之前），排序与平台无关；输入文件的字节相同时，Windows 和 Linux 生成相同的头文件和摘要。
 - 内容未变化时不重写文件。不要手动编辑该文件，也不要提交它。
 
+### 可停止模式（`settings.stoppable: true`）
+
+在配置中设置 `settings.stoppable: true` 时，`XRobotMain` 支持在运行期间优雅退出并按逆序析构模块实例：
+
+- **入口调用与参数数量检查**：入口源文件改为调用 `XROBOT_MAIN(running)`，其中 `running` 是可变的 `std::atomic<bool>`（`XRobotMain` 参数类型为 `std::atomic<bool>&`）。生成器会静态检查入口源文件中 `XROBOT_MAIN` 调用的参数个数：`stoppable: false` 要求 0 个参数，`stoppable: true` 要求 1 个参数（存在 `#if` 条件编译分支时允许至少一个分支匹配）。
+- **函数签名与头文件**：`XRobotMain` 不再标记 `[[noreturn]]`，并按需自动包含 `<atomic>`、`<cstdint>`（有实例或休眠时间大于 20 ms 时）和 `<new>`（有实例时）。
+- **构造与逆序析构**：每个实例不再声明为函数内 `static` 对象，而是在 `alignas(T) static uint8_t xr_storage_<id>[sizeof(T)];` 对齐存储中通过 placement `::new` 构造，再用 `std::launder` 绑定引用 `auto& <id> = *std::launder(reinterpret_cast<T*>(xr_storage_<id>));`。退出循环后，生成器按**构造的逆序**调用 `std::destroy_at(std::addressof(<id>));` 销毁实例。
+- **参数临时对象**：原本为 `static const` 的参数临时对象（如 `const <Type> xr_<id>_<param>`）改为自动存储期，以便再次进入 `XRobotMain` 时重新求值。
+- **分片休眠**：监视循环条件为 `running.load(std::memory_order_acquire)`。`monitor_sleep_ms > 20` 时，休眠被拆分为不超过 20 ms 的分段循环（每段后重新检查退出标志），确保退出及时响应；`<= 20` ms 时在检查 `running` 后直接休眠。
+
+```cpp
+// 入口源文件示例（settings.stoppable: true）
+std::atomic<bool> running{true};
+XROBOT_MAIN(running);
+```
+
 ---
 
 ## 构建时检查

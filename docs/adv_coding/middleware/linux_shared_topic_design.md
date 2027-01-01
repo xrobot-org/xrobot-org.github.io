@@ -73,7 +73,7 @@ sidebar_position: 2
 
 ## 6. `FULL` 和 `DROP_OLD` 的实际差异
 
-本节和第 9 节的数据由 LibXR 仓库 `test/automatic/middleware/message/topic/` 中的基准函数 `RunOverloadBenchmarks()`、`RunStandardBenchmarks()` 和 `RunLatencyBenchmarks()` 测得（`libxr_test` 的 `linux_shm_bench` 用例只运行它们的缩小版本）。测试于 2026-10-04 在 Docker 容器 `ghcr.io/xrobot-org/docker-image-linux:main`（Ubuntu 24.04，g++ 13.3.0，Release 构建，`/dev/shm` 为 2 GB）中进行，宿主是 WSL2（内核 6.6.87.2，AMD Ryzen 7 8845H，16 线程），LibXR 为 dev 分支 a2f5f01。表中是单次运行的结果，数值随机器和负载变化。
+本节和第 9 节的数据由 LibXR 仓库 `test/middleware/test_linux_shm_topic.cpp`（原 `test/automatic/middleware/message/topic/`）中的基准场景 `RunOverloadBenchmarks()`、`RunStandardBenchmarks()` 和 `RunLatencyBenchmarks()` 测得（`libxr_test` 的 `linux_shm_bench` 用例只运行它们的缩小版本）。测试于 2026-10-04 在 Docker 容器 `ghcr.io/xrobot-org/docker-image-linux:main`（Ubuntu 24.04，g++ 13.3.0，Release 构建，`/dev/shm` 为 2 GB）中进行，宿主是 WSL2（内核 6.6.87.2，AMD Ryzen 7 8845H，16 线程），LibXR 为 dev 分支 a2f5f01。表中是单次运行的结果，数值随机器和负载变化。
 
 `bench_overload.cpp` 让订阅者每取得一条消息后休眠 50 µs；发布者连续发布，失败不重试；订阅者队列长度为 8（64 KiB 载荷）或 4（1 MiB 载荷）。延迟是从发布到订阅者取得数据的时间：
 

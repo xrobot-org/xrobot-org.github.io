@@ -107,6 +107,14 @@ xrobot instance add owner/MySensor
 
 在 BSP 的 `Modules/owner/MySensor/` 中直接修改并构建；保持修改未提交。准备好后在模块仓库中提交并推送到一个分支，然后在 BSP 中运行 `xrobot setup --update owner/MySensor` 更新 lock。
 
-模块被加入 BSP 需要能在源中找到，见 [源](./src_man.md)。
+模块被加入 BSP 需要能在源中找到，见 [源](./src_man.md)。仅在本 BSP 中使用的模块或尚在开发中的模块（例如通过 `xrobot new-module` 创建在 `Modules/local/MySensor` 下的模块）也可以不发布到源索引，直接以本地模块请求：
+
+```bash
+xrobot module add --path Modules/local/MySensor
+xrobot setup
+xrobot instance add local/MySensor
+```
+
+本地模块的路径规则、`.gitignore` 放行与锁定方式见[模块请求与锁定](./setup.md#本地模块)。
 
 `new-module` 生成的 `.github/workflows/build.yml` 调用共享的模块 CI，工作流的步骤和输入见 [CI 与固件发布](./ci.md#模块-ci)。

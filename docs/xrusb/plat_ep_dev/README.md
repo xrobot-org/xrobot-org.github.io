@@ -14,6 +14,7 @@ sidebar_position: 1
 - [STM32 USB 实现](./stm32_usb.md)
 - [CH32 USB 实现](./ch32_usb.md)
 - [ESP32 USB 实现](./esp_usb.md)
+- [HPM USB 实现](./hpm_usb.md)
 
 ## 设备对象的构造
 
@@ -71,7 +72,8 @@ alignas(4) static uint8_t usb_fs_ep2_in_buf[16];
 | STM32 FSDEV | `STM32USBDeviceDevFs` | 第 i 项（从 0 计）对应 EPi。`{in_buf, out_buf, in_size, out_size}` 声明 IN 和 OUT 两个方向，`{buf, size, is_in}` 只声明一个方向 |
 | STM32 OTG | `STM32USBDeviceOtgFS`、`STM32USBDeviceOtgHS` | OUT 列表和 IN 列表各自从 EP0 起编号：OUT 列表第 i 项是 EPi OUT，IN 列表第 i 项是 EPi IN |
 | CH32 | `CH32USBDeviceFS`、`CH32USBOtgFS`、`CH32USBOtgHS` | 第 i 项对应 EPi，声明方式见 [CH32 USB 实现](./ch32_usb.md) |
-| ESP32-S3 | `ESP32USBDevice` | 第 i 项对应 EPi，声明方式见 [ESP32 USB 实现](./esp_usb.md) |
+| ESP32-S2 / S3 | `ESP32USBDevice` | 第 i 项对应 EPi，声明方式见 [ESP32 USB 实现](./esp_usb.md) |
+| HPM | `HPMUSBDevice` | OUT 列表和 IN 列表各自从 EP0 起编号，声明方式见 [HPM USB 实现](./hpm_usb.md) |
 
 上例中，声明列表第 1 项是 EP1 的 IN 和 OUT，第 2 项是 EP2 IN，与 `CDCUart` 的 EP1（数据）和 EP2（通知）对应。在同一设备上再加一个键盘 `HIDKeyboard`，键盘只用 IN 端点，取 EP3，声明列表相应增加第 3 项。以下是手写的设备构造代码，与上例相同的部分省略：
 

@@ -149,7 +149,7 @@ for (int i = 1; i <= 5; ++i) {
 
 ## Unit Test Reference
 
-Tests are in [`test/automatic/middleware/ramfs/ramfs/test_ramfs.cpp`](https://github.com/xrobot-org/libxr/blob/master/test/automatic/middleware/ramfs/ramfs/test_ramfs.cpp) and cover:
+Tests are in [`test/middleware/test_ramfs.cpp`](https://github.com/xrobot-org/libxr/blob/master/test/middleware/test_ramfs.cpp) and cover:
 
 - file data references and read-only data
 - command execution

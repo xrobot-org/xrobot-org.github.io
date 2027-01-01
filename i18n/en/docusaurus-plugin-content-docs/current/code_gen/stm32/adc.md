@@ -31,7 +31,7 @@ static auto& adc3_adc_channel_8 = adc3.GetChannel(0);
 UNUSED(adc3_adc_channel_8);
 ```
 
-In polling mode, all enabled channels are recognized; in DMA mode, only channels with a configured Rank are recognized. In DMA mode the channel references follow the Ranks, `GetChannel(i)` being Rank i+1; when a channel is configured in several Ranks, the later references carry a Rank suffix, for example `adc3_adc_channel_8_rank12`. With XRobot integration (`--xrobot`), each channel reference is registered under the same name as `LibXR::ADC`.
+In polling mode, all enabled channels are recognized; in DMA mode, only channels with a configured Rank are recognized. In DMA mode the channel references follow the Ranks, `GetChannel(i)` being Rank i+1; when a channel is configured in several Ranks, the later references carry a Rank suffix, for example `adc3_adc_channel_8_rank12`. An ADC configured for injected conversions only (`InjectedOnly`) or with no regular channels produces no `STM32ADC` object; `libxr gen` logs a warning and emits a comment in the ADC section of `app_main.cpp`. With XRobot integration (`--xrobot`), each channel reference is registered under the same name as `LibXR::ADC`.
 
 `STM32ADC` contains several channel objects, each derived from `LibXR::ADC` and obtained with `GetChannel(i)`.
 

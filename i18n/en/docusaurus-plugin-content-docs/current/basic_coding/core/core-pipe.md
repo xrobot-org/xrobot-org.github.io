@@ -6,23 +6,25 @@ sidebar_position: 12
 
 # Pipe — Unidirectional Pipe
 
-`Pipe` connects a `WritePort` and a `ReadPort` through one SPSC byte queue to form a one-way channel: the writer copies data into the queue and the reader copies it from the same queue into its buffer, with no intermediate buffer between the two ports. It is used for data forwarding and loopback tests between threads, tasks or ISRs and tasks.
+`Pipe` (`src/core/libxr_pipe.hpp`) connects a `WritePort` and a `ReadPort` through a single SPSC byte queue: the writer allocates the queue and copies payload bytes into it, while the reader borrows the same queue and reads directly with no extra copy. It is used for data forwarding and loopback tests between threads, tasks, or ISRs and tasks.
 
 ---
 
 ## Feature Overview
 
-- The write port owns a queue of `buffer_size` bytes; the read port reads that queue directly.
-- A write completes once its data is queued and the reader is notified, without waiting for the data to be read; a pending read is satisfied by the write and may complete inside the write call.
-- Completion modes on both ends are those of `ReadPort` / `WritePort`, selected by `Operation`.
+- The write port allocates a `buffer_size`-byte SPSC queue; the read port binds and consumes that queue directly.
+- The write port operates in admission-completion mode (`queue_size == 0`): writes complete as soon as bytes are queued and the reader is notified, without waiting for the reader to drain the queue. Pending reads are satisfied inside the write call and invoke their callback inline.
+- Bytes appended through `WritePort::Stream` become readable before `Commit()`, which notifies pending reads.
+- Both endpoints report completion via `Callback<ErrorCode>`. Wrap `GetReadPort()` / `GetWritePort()` with [`MakeSync`](./core-op.md) when blocking waits are needed.
 
 ---
 
 ## Public API
 
 ```cpp
-class Pipe {
-public:
+class Pipe
+{
+ public:
   // Construct with the capacity (bytes) of the shared data queue
   explicit Pipe(size_t buffer_size);
 
@@ -37,15 +39,15 @@ public:
 };
 ```
 
-- `buffer_size`: shared queue capacity in bytes; must be greater than 0 and cannot change.
-- `Pipe` has no `Size()` or similar methods; use the port interfaces via `GetReadPort()` / `GetWritePort()`.
-- The destructor neither cancels requests nor frees the queue storage.
+- `buffer_size`: shared queue capacity in bytes; must be greater than `0` and cannot change after construction.
+- `Pipe` exposes no `Size()` method directly; access port queries via `GetReadPort()` / `GetWritePort()`.
+- Destruction neither cancels pending requests nor frees queue storage; ensure related requests, callbacks, and owning `Stream` objects have finished before destroying the `Pipe`.
 
 ---
 
 ## Usage
 
-`Pipe` works as an in-memory pipe with a built-in loopback driver: a write notifies the read side, which satisfies a pending read.
+### Async Callback Example
 
 ```cpp
 LibXR::Pipe pipe(256);
@@ -53,18 +55,48 @@ LibXR::Pipe pipe(256);
 auto& r = pipe.GetReadPort();
 auto& w = pipe.GetWritePort();
 
-std::atomic<LibXR::ReadOperation::OperationPollingStatus> rs{
-    LibXR::ReadOperation::OperationPollingStatus::READY};
-std::atomic<LibXR::WriteOperation::OperationPollingStatus> ws{
-    LibXR::WriteOperation::OperationPollingStatus::READY};
-LibXR::ReadOperation rop(rs);
-LibXR::WriteOperation wop(ws);
+int read_done = 0;
+int write_done = 0;
+
+auto on_read = LibXR::Callback<LibXR::ErrorCode>::Create(
+    [](bool in_isr, int* flag, LibXR::ErrorCode ec)
+    {
+      UNUSED(in_isr);
+      *flag = (ec == LibXR::ErrorCode::OK) ? 1 : -1;
+    },
+    &read_done);
+
+auto on_write = LibXR::Callback<LibXR::ErrorCode>::Create(
+    [](bool in_isr, int* flag, LibXR::ErrorCode ec)
+    {
+      UNUSED(in_isr);
+      *flag = (ec == LibXR::ErrorCode::OK) ? 1 : -1;
+    },
+    &write_done);
 
 uint8_t buf[16];
 const uint8_t data[16] = {};
 
-r({buf, sizeof(buf)}, rop);    // not enough data yet: the read pends, rs becomes RUNNING
-w({data, sizeof(data)}, wop);  // the write completes the read: rs and ws become DONE
+LibXR::AsyncRequest req = r({buf, sizeof(buf)}, on_read);  // Data short: read parks in PENDING
+LibXR::ErrorCode wec = w({data, sizeof(data)}, on_write);  // Write completes the read and invokes both callbacks inline
+UNUSED(req);
+UNUSED(wec);
+```
+
+### Wrapping Ports with `MakeSync`
+
+```cpp
+static LibXR::Pipe pipe(256);
+static auto pipe_read =
+    LibXR::MakeSync(pipe.GetReadPort(), std::chrono::milliseconds{100});
+static auto pipe_write =
+    LibXR::MakeSync(pipe.GetWritePort(), std::chrono::milliseconds{100});
+
+const uint8_t tx[16] = {};
+uint8_t rx[16] = {};
+
+LibXR::ErrorCode wec = pipe_write({tx, sizeof(tx)});
+LibXR::ErrorCode rec = pipe_read({rx, sizeof(rx)});
 ```
 
 > `Pipe` write completion means the bytes entered the shared queue; it does not wait for the reader to consume them. When the queue lacks space, the write returns `FULL`.

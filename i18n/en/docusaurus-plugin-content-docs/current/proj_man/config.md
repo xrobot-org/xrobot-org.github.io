@@ -49,6 +49,7 @@ modules:
           task_stack_depth: 1536
 settings:
   monitor_sleep_ms: 1000
+  stoppable: false
 ```
 
 Top-level keys are limited to `modules`, `settings`, `constexprs`, `constexpr_namespace` and `constexpr_includes`.
@@ -133,13 +134,18 @@ Take LibXR's `PID<float>::Param`: when a Module writes the default as `{.k = 1.0
 
 After a new Module version adds or removes fields or parameters, run `xrobot sync`: new ones are written with their source defaults, removed ones are dropped, and existing values are kept. A new positional initializer default becomes a native YAML list (`gains: [0.5, 1.5]`), a designated one a native mapping (`keep: {k: 2, on: true}`), without quotes; values outside the index or that cannot round-trip stay as single-quoted strings. `xrobot setup --update` does this automatically.
 
+When parsing struct fields, array field dimensions and defaults, pointer and member-pointer declarators, and nested typed-empty initializers (such as `Inner{}`) are preserved. During automatic mapping expansion, field or aggregate parameter defaults must be independent of the object's non-static members: `xrobot instance add`, `xrobot sync` when filling fields, and `xrobot check-module` reject defaults referencing `this` or unqualified non-static sibling fields/member functions (including inside lambda captures and bodies). Unqualified names inside a lambda body that require outer qualification or template-argument substitution are also conservatively rejected when binding cannot be confirmed. Module authors can use independent constants as defaults; in handwritten configs, write explicit field values or replace the mapping with a single C++ expression (such as `param: Param{}` or nested `inner: Inner{}`).
+
 ### Constants
 
 Each entry in `constexprs` becomes `inline constexpr <type> <name> = <value>;` in the `constexpr_namespace` namespace; configurations refer to it as `Namespace::name`. Constants may use each other; headers their types need go in `constexpr_includes`.
 
 ### settings
 
-`settings` has one key, `monitor_sleep_ms`: the milliseconds the main loop sleeps after each round of `OnMonitor()` calls (default 1000).
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `monitor_sleep_ms` | Milliseconds the main loop sleeps after each round of `OnMonitor()` calls (unsigned 32-bit decimal integer) | `1000` |
+| `stoppable` | Whether to generate a stoppable `XRobotMain` (`true` or `false`); see [Main Function Generation](./gen_main.md#stoppable-mode-settingsstoppable-true) for loop and reverse-destruction semantics | `false` |
 
 ---
 

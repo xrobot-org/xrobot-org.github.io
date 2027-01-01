@@ -22,7 +22,7 @@ The following should not be mixed into the same change:
 - performance work unrelated to the current problem
 - rewriting historical code into a different structure wholesale
 
-Driver and concurrency changes need extra care, especially around interrupt paths, DMA paths, `ReadPort / WritePort / Operation`, `Topic / LinuxSharedTopic`, and `Semaphore / Thread / ASync`. For these changes, the description should state which path changed, what semantic difference was introduced, and how regressions were checked:
+Driver and concurrency changes need extra care, especially around interrupt paths, DMA paths, `ReadPort / WritePort / MakeSync`, `Topic / LinuxSharedTopic`, and `Semaphore / Thread / Timer`. For these changes, the description should state which path changed, what semantic difference was introduced, and how regressions were checked:
 
 - For APIs lending buffers or slots, state per return code who holds the memory, its post-failure state, whether callbacks may run synchronously before return, and reentry limits.
 - In `Endpoint::Submit` (`src/driver/usb/core/ep.hpp` and `ep_slots.cpp`), a slot invalidated by `Close` is retired first and returns `ABORTED`, whereas an oversized valid slot returns `SIZE_ERR` and stays with the caller; moving the length check before the stale check would return `SIZE_ERR` without retiring the slot.

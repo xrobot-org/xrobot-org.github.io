@@ -74,4 +74,4 @@ void ControlStep()
 
 ## 选择建议
 
-生产者与消费者各只有一个、且每次发布都必须被处理时用 `SPSCQueue`；只关心最新值、中间值可以丢弃时用 `LatestSnapshot`。任一侧不止一个时使用 `MPMCQueue`。
+生产者与消费者各只有一个、且每次发布都必须被处理时用 `SPSCQueue`；只关心最新值、中间值可以丢弃时用 `LatestSnapshot`。多生产者或多消费者共享小容量消息槽时使用 [`SlotPool`](./slot_pool.md)。

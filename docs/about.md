@@ -22,4 +22,4 @@ XRobot 前身为 [qdu-rm-mcu](https://gitee.com/qsheeeeen/qdu-rm-mcu.git)，由 
 
 GitHub 主页：[@xiao](https://github.com/Jiu-xiao)
 
-邮箱：[Cong.Liu_Xiao@outlook.com](mailto:Cong.Liu_Xiao@outlook.com)
+邮箱：[contact@xrobot.work](mailto:contact@xrobot.work)

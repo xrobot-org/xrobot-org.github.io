@@ -6,16 +6,16 @@ sidebar_position: 3
 
 # I2C (Inter-Integrated Circuit)
 
-`LibXR::I2C` provides a platform-independent interface for I2C bus communication. It supports reading and writing devices and registers, and configuring communication speed, making it suitable for peripheral control, sensor access, and similar applications.
+`LibXR::I2C` inherits from `LibXR::Bus` and provides a platform-independent physical I2C bus interface with device registration. When multiple peripherals share one I2C bus, each driver obtains an `I2CDevice` handle via `RegisterDevice()` during initialization so requests are serialized by the bus.
 
 ## Interface Overview
 
-### Enum Types
+### Enumeration
 
 ```cpp
 enum class MemAddrLength : uint8_t {
-  BYTE_8,
-  BYTE_16
+  BYTE_8,   // 8-bit register address
+  BYTE_16   // 16-bit register address
 };
 ```
 
@@ -23,52 +23,98 @@ enum class MemAddrLength : uint8_t {
 
 ```cpp
 struct Configuration {
-  uint32_t clock_speed;  // Communication clock speed (in Hz)
+  uint32_t clock_speed;  // Bus clock frequency in Hz
 };
 ```
 
-### Core Methods
+### I2C Bus Base Class (`I2C : public Bus`)
 
 ```cpp
-virtual ErrorCode Read(uint16_t slave_addr,
-                       RawData read_data,
-                       ReadOperation& op,
-                       bool in_isr = false) = 0;
+class I2C : public Bus {
+ public:
+  using Callback = LibXR::Callback<ErrorCode>;
 
-virtual ErrorCode Write(uint16_t slave_addr,
-                        ConstRawData write_data,
-                        WriteOperation& op,
-                        bool in_isr = false) = 0;
-virtual ErrorCode SetConfig(Configuration config) = 0;
+  // Register a device handle on the I2C bus (slave_addr excludes the R/W bit)
+  I2CDevice RegisterDevice(uint16_t slave_addr);
 
-virtual ErrorCode MemRead(uint16_t slave_addr, uint16_t mem_addr,
-                          RawData read_data, ReadOperation& op,
-                          MemAddrLength mem_addr_size = MemAddrLength::BYTE_8,
-                          bool in_isr = false) = 0;
+  // Raw fully asynchronous physical interface (requires caller ownership & idle bus)
+  virtual ErrorCode Read(uint16_t slave_addr, RawData data,
+                         Callback callback, bool in_isr = false) = 0;
 
-virtual ErrorCode MemWrite(uint16_t slave_addr, uint16_t mem_addr,
-                           ConstRawData write_data, WriteOperation& op,
-                           MemAddrLength mem_addr_size = MemAddrLength::BYTE_8,
-                           bool in_isr = false) = 0;
+  virtual ErrorCode Write(uint16_t slave_addr, ConstRawData prefix, ConstRawData data,
+                          Callback callback, bool in_isr = false) = 0;
+
+  // Convenience helper for data-only writes
+  ErrorCode WriteData(uint16_t slave_addr, ConstRawData data,
+                      Callback callback, bool in_isr = false);
+
+  virtual ErrorCode WriteRead(uint16_t slave_addr, ConstRawData write_data,
+                              RawData read_data, Callback callback,
+                              bool in_isr = false) = 0;
+
+  // Change global bus config under ownership without implicit wait
+  virtual ErrorCode SetConfig(Configuration config) = 0;
+};
 ```
 
-- `slave_addr`: target I2C slave address, **without the R/W bit**.
-- `in_isr`: whether this I2C operation is initiated/progressed in ISR context (default `false`).
+- `slave_addr`: slave address without the R/W bit; 7-bit or 10-bit addressing follows backend configuration.
+- `Write(slave_addr, prefix, data, callback, in_isr)` performs an asynchronous two-part write without an intermediate STOP. `WriteData()` is a convenience wrapper for an empty `prefix`.
+- `WriteRead(slave_addr, write_data, read_data, callback, in_isr)` performs an indivisible write followed by repeated-START read when both sizes are non-zero. If one side is zero-length, it degrades to a pure read or pure write.
+- Bus-level `MemRead` and `MemWrite` have been removed from `I2C` and moved to `I2CDevice`.
 
-See [Operation Model](../core/core-op.md) and [BLOCK Timeout and Completion Handoff](../../adv_coding/driver/block_timeout_semantics.md) for completion modes of `ReadOperation` / `WriteOperation`.
+### Device Handle (`I2CDevice`)
+
+```cpp
+class I2CDevice : public BusDevice {
+ public:
+  Fixed<Detail::BusLockOp> Lock;            // Inherited from BusDevice: async exclusive lock
+  Fixed<Detail::I2cReadOp> Read;            // Async read handle
+  Fixed<Detail::I2cWriteOp> Write;          // Async write handle
+  Fixed<Detail::I2cWriteReadOp> WriteRead;  // Async write-then-repeated-START-read handle
+  Fixed<Detail::I2cMemReadOp> MemRead;      // Async register-read handle
+  Fixed<Detail::I2cMemWriteOp> MemWrite;    // Async register-write handle
+
+  I2C& GetBus() const;                      // Access underlying I2C bus reference
+};
+```
+
+Asynchronous call signatures:
+
+- `Read(RawData data, I2C::Callback cb = {}, BusLock* lock = nullptr, bool in_isr = false) -> AsyncRequest`
+- `Write(ConstRawData data, I2C::Callback cb = {}, BusLock* lock = nullptr, bool in_isr = false) -> AsyncRequest`
+- `WriteRead(ConstRawData write_data, RawData read_data, I2C::Callback cb = {}, BusLock* lock = nullptr, bool in_isr = false) -> AsyncRequest`
+- `MemRead(uint16_t reg, RawData data, I2C::Callback cb = {}, I2C::MemAddrLength length = I2C::MemAddrLength::BYTE_8, BusLock* lock = nullptr, bool in_isr = false) -> AsyncRequest`
+- `MemWrite(uint16_t reg, ConstRawData data, I2C::Callback cb = {}, I2C::MemAddrLength length = I2C::MemAddrLength::BYTE_8, BusLock* lock = nullptr, bool in_isr = false) -> AsyncRequest`
+- `Lock(Callback<ErrorCode, BusLock*> callback, bool in_isr = false) -> AsyncRequest`
+
+All handles can be wrapped for synchronous waiting with `MakeSync`, for example `MakeSync(dev.MemRead, std::chrono::milliseconds{100})`.
+
+## Platform Constructor Parameters
+
+### HPMI2C
+
+```cpp
+HPMI2C(LibXRHpmI2cType* i2c, clock_name_t clock, RawData dma_buff,
+       I2C::Configuration config, uint32_t irq_priority = 1U,
+       bool enable_dma = true);
+```
+
+- `dma_buff`: DMA staging buffer. Must be non-empty when DMA is enabled and caps asynchronous read length. It must remain valid for the driver's lifetime, be exclusively owned, and not overlap caller payloads. When L1C is enabled, both its base address and capacity must be aligned to `HPM_L1C_CACHELINE_SIZE`.
+- When `enable_dma = false` or when a multi-segment write exceeds the staging buffer, the driver falls back to FIFO IRQ mode.
+- Supported initial `config.clock_speed` values are 100 kHz, 400 kHz, and 1 MHz.
 
 ## Behavior
 
-- An I2C object handles one transfer at a time and does not queue. While the previous transfer on the bus is still running, a new call returns `BUSY`.
-- A `BLOCK` operation returns the transfer result, or `TIMEOUT` when the wait times out. Other operations return `OK` to mean that the transfer has started or has already completed; the result is reported through the `Operation`.
-- When the length exceeds the backend constructor parameter `dma_enable_min_size` (3 by default on STM32 and CH32, 8 on MSPM0), the transfer runs by DMA or interrupts; other transfers complete by polling inside the call, and the callback has run or the polling status has been updated before the call returns.
-- A 7-bit `slave_addr` takes `0x00`–`0x7F`. The STM32 backend accepts `0x000`–`0x3FF` when 10-bit addressing is selected in CubeMX.
-- Writes and DMA reads on the STM32 backend go through the `dma_buff` passed to the constructor, so the data length cannot exceed its size; `MemRead()` and `MemWrite()` check this with an `ASSERT`.
+- **Shared bus scheduling**: Each registered device has one request slot. Distinct devices may submit concurrently to the same `I2C` bus and are serialized by `Bus::Service()`. Submitting to an occupied slot returns `ErrorCode::BUSY`.
+- **Zero-copy borrowing**: Transactions submitted via `I2CDevice` borrow caller buffers zero-copy until physical completion. With an empty callback, admission only means accepted; callers must keep buffers alive and unmodified until completion.
+- **Fully asynchronous raw interface**: `I2C::Read`, `I2C::Write`, and `I2C::WriteRead` must execute asynchronously without synchronous polling. Zero-length transfers complete immediately with `OK`; non-zero length with a null pointer returns `ARG_ERR` without invoking the callback.
+- **Callback context rule**: Normal completion callbacks and lock-grant callbacks execute inside `Bus::Service()`'s serialized context and must not perform synchronous waits (e.g., `MakeSync` calls) on the same bus.
+- **Address range**: 7-bit mode accepts `0x00` to `0x7F`; backends supporting 10-bit mode accept `0x000` to `0x3FF`.
 
 ## Feature Summary
 
-- Supports reading and writing I2C devices and their registers;  
-- Allows configuration of communication clock speed;  
-- Register access supports 8-bit and 16-bit addresses;  
-- Unified interface compatible with both asynchronous and synchronous operation models;  
-- Facilitates platform-specific subclassing for cross-platform adaptation.
+- `Bus`-based multi-device serialization with `BusLock` exclusive locking;
+- `I2CDevice` operations: `Read`, `Write`, `WriteRead`, `MemRead`, `MemWrite`, and `Lock`;
+- Raw `I2C` interface supports two-part writes without intermediate STOP (`Write`) and repeated-START reads (`WriteRead`);
+- Supports 8-bit and 16-bit register addressing;
+- Unified `Callback<ErrorCode>`, `AsyncRequest`, and `MakeSync` model.
