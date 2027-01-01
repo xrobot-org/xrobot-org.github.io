@@ -44,8 +44,8 @@ Python 仓库：
 
 LibXR：
 
-- `test/` 按验证对象划分为单层领域目录：`core/`、`structure/`、`system/`、`utils/`、`middleware/`、`driver/`、`usb/`、`debug/`、`config/`、`support/` 和 `manual/`（真实外设与目标 RTOS 手动测试）。
-- 常规自动测试分为五个主程序：`xr_test_core`、`xr_test_driver`、`xr_test_middleware`、`xr_test_usb` 和 `xr_test_debug`，用例表声明在 `support/main_core.cpp` 及各领域目录的 `main.cpp` 中。独立或耗时用例以 `--direct-case` 注册为具名 CTest，`xr_test_terminal` 以 `--group terminal` 运行终端交互分组；本地筛选时使用 `--case`、`--exclude-case`、`--group`、`--exclude-group`。
+- `test/` 按测试对象平铺为以下目录：`core/`、`structure/`、`system/`、`utils/`、`middleware/`、`driver/`、`usb/`、`debug/`、`config/`、`support/` 和 `manual/`（真实外设与目标 RTOS 的手动测试）。
+- 常规自动测试编入五个主程序：`xr_test_core`、`xr_test_driver`、`xr_test_middleware`、`xr_test_usb` 和 `xr_test_debug`，用例表声明在 `support/main_core.cpp` 及各目录的 `main.cpp` 中。独立或耗时用例通过 `--direct-case` 单独注册为 CTest 测试项，`xr_test_terminal` 通过 `--group terminal` 运行终端交互测试；本地筛选可用 `--case`、`--exclude-case`、`--group` 和 `--exclude-group`。
 - 结果用 `TEST_ASSERT` 检查；新测试在 `test/CMakeLists.txt` 中显式列出源文件，并用 `LibXRTest::Case<Fn>(group, name, opts)` 注册到对应主程序的用例表。详见仓库的 [test/README.md](https://github.com/xrobot-org/libxr/blob/master/test/README.md)。
 
 ## 注释

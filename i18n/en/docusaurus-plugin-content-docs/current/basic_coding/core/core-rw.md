@@ -33,12 +33,12 @@ AsyncRequest operator()(RawData data, Callback<ErrorCode> done = {},
                         bool in_isr = false);
 ```
 
-Requests `data.size_` bytes and returns an `AsyncRequest` receipt or live cancel handle:
+Requests `data.size_` bytes and returns an `AsyncRequest`:
 
 - A positive-length read copies into `data` only once the full length is available and requires a non-null `data.addr_`.
 - When `data.size_ == 0`, the request waits until the queue is nonempty without consuming bytes, and `data.addr_` may be null.
-- Rejection (`NOT_SUPPORT` when unbound, `BUSY` when request processing is occupied, `SIZE_ERR` when exceeding capacity) or inline completion (`OK`) returns an inert receipt whose `SubmitResult()` carries that terminal code and whose `Cancel()` is a no-op.
-- When data is short and the request parks in `PENDING`, the port issues a nonzero 28-bit generation ticket and returns a live `AsyncRequest` handle.
+- When a call is rejected (`NOT_SUPPORT` when unbound, `BUSY` when busy, `SIZE_ERR` when exceeding capacity) or completes inline (`OK`), `SubmitResult()` holds that result code and `Cancel()` is a no-op.
+- When fewer bytes are queued than requested, the read remains pending with a nonzero 28-bit generation number and returns a cancellable `AsyncRequest`.
 - Rejected requests do not invoke `done`; callbacks execute inline in the completing or cancelling context, possibly inside this call.
 - Keep the destination buffer and callback targets valid until completion or cancellation.
 
@@ -161,8 +161,8 @@ LibXR::AsyncRequest rx_req = uart.Read(buffer, on_read);
 ### Synchronous Read/Write with `MakeSync`
 
 ```cpp
-// Keep wrappers in member or static storage so detached completions after
-// timeout never touch destroyed objects
+// Store wrappers in member or static storage so late completions after a
+// timeout do not access destroyed objects
 static auto uart_tx =
     LibXR::MakeSync(uart.Write, std::chrono::milliseconds{100});
 static auto uart_rx =

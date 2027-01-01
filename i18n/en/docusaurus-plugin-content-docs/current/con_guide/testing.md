@@ -44,8 +44,8 @@ Python repositories:
 
 LibXR:
 
-- `test/` is organized into flat domain directories by test subject: `core/`, `structure/`, `system/`, `utils/`, `middleware/`, `driver/`, `usb/`, `debug/`, `config/`, `support/`, and `manual/` (physical peripherals and target RTOS manual tests).
-- Ordinary automatic tests are grouped into five executables: `xr_test_core`, `xr_test_driver`, `xr_test_middleware`, `xr_test_usb`, and `xr_test_debug`, with case tables declared in `support/main_core.cpp` and each domain directory's `main.cpp`. Standalone or long-running cases are registered as named CTests via `--direct-case`, and `xr_test_terminal` runs the `terminal` group via `--group terminal`; filter locally with `--case`, `--exclude-case`, `--group`, and `--exclude-group`.
+- `test/` is laid out in flat directories by subject: `core/`, `structure/`, `system/`, `utils/`, `middleware/`, `driver/`, `usb/`, `debug/`, `config/`, `support/`, and `manual/` (manual tests on physical peripherals and target RTOSes).
+- Automatic tests build into five executables: `xr_test_core`, `xr_test_driver`, `xr_test_middleware`, `xr_test_usb`, and `xr_test_debug`, with case tables declared in `support/main_core.cpp` and each directory's `main.cpp`. Standalone or long-running cases register as separate CTest entries via `--direct-case`, and `xr_test_terminal` runs interactive terminal tests via `--group terminal`; filter locally with `--case`, `--exclude-case`, `--group`, and `--exclude-group`.
 - Results are checked with `TEST_ASSERT`; a new test lists its source explicitly in `test/CMakeLists.txt` and registers with `LibXRTest::Case<Fn>(group, name, opts)` in the corresponding runner table. See the repository's [test/README.md](https://github.com/xrobot-org/libxr/blob/master/test/README.md).
 
 ## Comments

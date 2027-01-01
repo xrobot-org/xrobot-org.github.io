@@ -6,20 +6,20 @@ sidebar_position: 1
 
 # Topic 基础、订阅与分发语义
 
-`Topic` 是 LibXR 消息系统的核心对象。它表示一条**进程内、精确类型**的发布订阅通道：
+`Topic` 是 LibXR 消息系统的核心对象。它表示一条**进程内、强类型**的发布订阅通道：
 
 - 发布时会同步分发给已注册的订阅者；
-- 支持同步、异步、队列、回调四种消费方式；
+- 支持同步、异步、回调三种消费方式；
 - 自身不保存最近一次消息；
-- 类型约束由 `payload_type_id + payload_size + payload_alignment` 共同定义；
-- `Topic` 与 `Topic::Domain` 仅按名称的 32 位 CRC32 键标识，不存储原串也不做字符串比对；同域 topic 名与全局 domain 名的 CRC32 须互不碰撞（偶然碰撞视作同一对象，契约冲突在所有构建中触发致命错误）。
+- 类型约束由 `payload_type_id`、`payload_size` 和 `payload_alignment` 共同定义；
+- `Topic` 与 `Topic::Domain` 仅用名称的 32 位 CRC32 作为键，不保存原字符串也不做字符串比较；同一 domain 内的 topic 名称和全局 domain 名称需避免 CRC32 碰撞（碰撞会被视作同一对象，类型、大小、对齐或多发布者设置不一致时在所有构建中触发致命错误）。
 
 ## 命名域 `Topic::Domain`
 
-`Topic::Domain` 用于对 Topic 分组，全局域注册表采用无互斥量的侵入式无锁链表（`DomainNode` 持有 `std::atomic<DomainNode*> next_` 和 `std::atomic<LockFreeList::BaseNode*> topics_head_`），只分配不释放：
+`Topic::Domain` 用于对 Topic 分组。全局域注册表只分配不释放，不依赖操作系统互斥锁：
 
-- 不依赖 OS 互斥量：在 ThreadX 下也可安全用于静态构造、`tx_application_define` 及调度器启动后的上下文；
-- 禁止多线程并发首次创建未注册的同名域（触发 `REQUIRE(false)`）。
+- 可在静态构造、ThreadX `tx_application_define` 和调度器启动后使用；
+- 不要在多个线程中并发首次创建未注册的同名域（会触发 `REQUIRE(false)`）。
 
 ```cpp
 LibXR::Topic::Domain domain("sensor");
@@ -51,8 +51,8 @@ static Topic CreateTopic(const char* name,
 
 同名 Topic 只在第一次调用时创建，之后的调用返回同一个 Topic：
 
-- `multi_publisher` 由第一次创建决定；只分配不释放；
-- 禁止多线程并发首次创建未注册的同名 Topic（触发 `REQUIRE(false)`）；
+- `multi_publisher` 由第一次创建决定，Topic 只分配不释放；
+- 不要在多个线程中并发首次创建未注册的同名 Topic（会触发 `REQUIRE(false)`）；
 - 再次获取时类型、大小或对齐与已有 Topic 不一致，或对已有的单发布者 Topic 请求 `multi_publisher`，在所有构建中触发致命错误（Release 构建同样生效）；
 - 在 ThreadX 下，`multi_publisher = true` 须在 `tx_application_define` 或调度器启动后调用。
 
@@ -67,7 +67,7 @@ Topic(const char* name,
       bool multi_publisher = false);
 ```
 
-这条接口主要给需要手动指定类型契约的底层场景使用。普通业务代码优先用 `CreateTopic<T>()`。
+这条接口主要给需要手动指定类型、大小和对齐的底层场景使用。一般使用 `CreateTopic<T>()`。
 
 ## 发布语义
 
@@ -93,7 +93,7 @@ topic.PublishFromCallback(temp, LibXR::MicrosecondTimestamp(2000), true);
 
 发布约束：
 
-- 发布类型必须与 `Topic` 的精确类型契约一致；
+- 发布类型必须与 `Topic` 的类型、大小和对齐一致；
 - `Publish()` / `PublishFromCallback()` 接受非 const 左值；payload 类型须满足 `TopicPayload`：非引用、非 cv 的对象类型，非多态，可默认构造、可拷贝赋值、可平凡析构；
 - `multi_publisher = false`（默认）的 Topic 只允许一个发布者，并发发布属于使用错误，发布路径用原子状态检测，Debug 构建下触发断言；
 - `multi_publisher = true` 的 Topic 用 `Mutex` 串行化多个线程的发布，只能用 `Publish()`，调用 `PublishFromCallback()` 在 Debug 构建下触发断言；

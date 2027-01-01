@@ -19,11 +19,9 @@ $ libxr --version
 libxr 6.0.2
 ```
 
-New projects install the latest release (`1.0.2` / `6.0.2`). When starting from an existing BSP, check the tool versions pinned in `Modules/modules.yaml` (`xrobot:`) and, for CodeGenerator projects, `User/libxr_config.yaml` (`generator:`). Between a core release and a downstream BSP's migration, the BSP's default branch may still pin the previous release (such as `1.0.1` / `6.0.1`); install the exact versions pinned by that BSP (for example `pipx install --force xrobot==<pinned>`).
-
 ## Starting from an Existing BSP
 
-Take the STM32F103RC BSP [bsp_stm32f103](https://github.com/xrobot-org/bsp_stm32f103). Clone it with its LibXR submodule, check `Modules/modules.yaml` (`xrobot:`) and `User/libxr_config.yaml` (`generator:`) so the installed tool versions match the BSP's pins, run `xrobot setup` to fetch the Modules locked in `xrobot.lock`, and build with the BSP's CMake presets:
+Take the STM32F103RC BSP [bsp_stm32f103](https://github.com/xrobot-org/bsp_stm32f103). The tool versions used by a BSP are pinned in `Modules/modules.yaml` (`xrobot:`) and `User/libxr_config.yaml` (`generator:`); when the installed versions match, run `xrobot setup` to fetch the Modules and build with the BSP's CMake presets (if the BSP pins an earlier version such as `1.0.1` / `6.0.1`, install that version first):
 
 ```bash
 git clone --recursive https://github.com/xrobot-org/bsp_stm32f103.git

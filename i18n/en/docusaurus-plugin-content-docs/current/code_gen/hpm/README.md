@@ -210,7 +210,7 @@ When the Pinmux Tool selects both `USB_DM` and `USB_DP` on `USBPHY` and `USB.usb
 
 A null value takes the default; a number may also be written as a string holding an integer literal (such as `'0x61A80'`). Settings keys match without regard to case, and the spelling already in the file is kept. A new GPIO name must be a valid C++ identifier that is no C++ keyword or reserved identifier and does not collide with an HPM SDK macro, a name of the generated code or another object; every name that breaks this is listed at once and generation fails. When a pin leaves the project, its rename entry is removed if its value is null, and kept with a warning if it holds a name.
 
-The HPM generator currently creates no hardware UART objects (the HPM UART driver of LibXR has not been merged yet), so the terminal binds only to an enabled USB0 CDC virtual serial port.
+The HPM generator creates only USB0 CDC virtual serial ports, so the terminal binds to an enabled `usb0_cdc` port.
 
 The following is the `User/libxr_config.yaml` generated on bsp-hpm5301evklite the first time:
 

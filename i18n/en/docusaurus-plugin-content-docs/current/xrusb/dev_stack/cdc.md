@@ -42,7 +42,7 @@ virtual void OnDataOutComplete(bool in_isr, const Endpoint::Completion& completi
 virtual void OnDataInComplete(bool in_isr, const Endpoint::Completion& completion) = 0;
 ```
 
-These hooks are triggered by endpoint transfer completion and dispatched by `CDCBase`'s static trampolines after verifying the bound endpoint pointer (`data_out_ != nullptr` / `data_in_ != nullptr`).
+When an endpoint transfer completes, `CDCBase` checks that the endpoint is still bound (`data_out_` / `data_in_` non-null) and then invokes these hooks.
 
 ### `LibXR::USB::CDCUart`
 
@@ -231,7 +231,7 @@ Notes:
 Key actions in `CDCBase::UnbindEndpoints(pool, in_isr)`:
 
 - Clear `control_line_state_`
-- Unbind all three endpoints: each endpoint pointer is cleared before `Close` (so `ABORTED` completions delivered during `Close` observe an unbound pointer and return), then closed and returned to `EndpointPool`
+- Unbind all three endpoints: clear each endpoint pointer before calling `Close` (so any `ABORTED` completion delivered during `Close` returns immediately), then close the endpoint and return it to `EndpointPool`
 
 `CDCUart::UnbindEndpoints()` calls `CDCBase::UnbindEndpoints()`, releases any held RX slots (`ReleaseSlot`), and checks the front TX write request: if it was partially consumed (`IsPartiallyConsumed()`), it fails that front request with `ErrorCode::FAILED`; unconsumed queued writes remain pending for the next bind.
 

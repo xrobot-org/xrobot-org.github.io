@@ -6,7 +6,7 @@ sidebar_position: 2
 
 # UART（通用异步收发）
 
-`LibXR::UART` 提供通用异步串口通信接口的抽象基类，支持配置波特率、数据位、停止位和校验位等参数，并通过统一的操作句柄封装收发接口，便于跨平台适配。
+`LibXR::UART` 定义异步串口的公共接口，支持配置波特率、数据位、停止位和校验位，并通过 `Read`、`Write` 成员操作底层收发端口。
 
 ## 接口概览
 
@@ -40,16 +40,16 @@ UART(ReadPortType* read_port, WritePortType* write_port);
 virtual ErrorCode SetConfig(Configuration config, bool in_isr = false) = 0;
 ```
 
-构造时传入读写端口指针（允许传入 `ReadPort` / `WritePort` 的派生类型）。对象内部公开两个固定操作句柄成员：
+构造时传入读写端口指针（允许 `ReadPort` / `WritePort` 的派生类型）。类内部公开两个固定成员：
 
-- `Fixed<Detail::UARTReadOp> Read`：异步读取操作句柄，通过 `Read.Port()` 获取底层 `ReadPort*`；
-- `Fixed<Detail::UARTWriteOp> Write`：异步写入操作句柄，通过 `Write.Port()` 获取底层 `WritePort*`。
+- `Fixed<Detail::UARTReadOp> Read`：异步读操作，通过 `Read.Port()` 获取底层 `ReadPort*`；
+- `Fixed<Detail::UARTWriteOp> Write`：异步写操作，通过 `Write.Port()` 获取底层 `WritePort*`。
 
-`Read` 与 `Write` 同样支持 `operator->()` 直接转发至底层端口。`SetConfig()` 的生效时机和允许的调用上下文由具体后端规定。
+`Read` 和 `Write` 都支持通过 `operator->()` 直接访问底层端口。`SetConfig()` 的生效时机和允许的调用上下文由具体后端规定。
 
-### 数据收发接口
+### 数据收发
 
-`UARTReadOp` 与 `UARTWriteOp` 的异步调用签名如下：
+`UARTReadOp` 与 `UARTWriteOp` 的调用签名：
 
 ```cpp
 // UARTReadOp
@@ -61,16 +61,16 @@ ErrorCode operator()(ConstRawData data, Callback<ErrorCode> done = {},
                      bool in_isr = false) const;
 ```
 
-- 异步调用时直接传入 `Callback<ErrorCode>` 回调（可为空）以及 `in_isr` 标志；
-- `Read()` 返回 `AsyncRequest`，可用于在排队期取消请求；
-- `Write()` 返回 `ErrorCode` 入队准入结果，写请求遵循 FIFO 有序语义；
-- 需要同步等待时，使用 `MakeSync` 包装 `uart.Read` 或 `uart.Write`。
+- 异步调用接收可选的 `Callback<ErrorCode>` 回调和 `in_isr` 标志；
+- `Read()` 返回 `AsyncRequest`，用于在排队期间取消请求；
+- `Write()` 返回 `ErrorCode` 提交结果，写请求按 FIFO 顺序发送；
+- 同步等待通过 `MakeSync` 包装 `uart.Read` 或 `uart.Write` 实现，包装对象需要保存在调用期间有效的作用域中。
 
 ```cpp
 uint8_t tx_buf[] = "hello";
 uint8_t rx_buf[16]{};
 
-// 异步回调
+// 异步调用
 auto on_done = LibXR::Callback<LibXR::ErrorCode>::Create(
     [](bool in_isr, LibXR::ErrorCode ans) {
       UNUSED(in_isr);
@@ -79,7 +79,7 @@ auto on_done = LibXR::Callback<LibXR::ErrorCode>::Create(
 uart.Write(LibXR::ConstRawData{tx_buf, sizeof(tx_buf) - 1}, on_done);
 auto req = uart.Read(LibXR::RawData{rx_buf, sizeof(rx_buf)}, on_done);
 
-// 同步等待（MakeSync，需 #include <chrono>）
+// 同步调用（需要 #include <chrono>）
 auto sync_write = LibXR::MakeSync(uart.Write, std::chrono::milliseconds{100});
 auto sync_read = LibXR::MakeSync(uart.Read, std::chrono::milliseconds{100});
 LibXR::ErrorCode tx_err = sync_write(LibXR::ConstRawData{tx_buf, sizeof(tx_buf) - 1});
@@ -98,7 +98,7 @@ STM32UART(UART_HandleTypeDef* uart_handle, RawData dma_buff_rx, RawData dma_buff
 ```
 
 - `tx_queue_size`：写请求队列容量（默认 `5`），启用发送时须大于 `0`；
-- `rx_queue_size`：接收软件队列字节容量（默认 `0`）。传入 `0` 时默认取 `dma_buff_rx.size_`。
+- `rx_queue_size`：接收软件队列字节容量（默认 `0`），为 `0` 时取 `dma_buff_rx.size_`。
 
 ### MSPM0UART
 
@@ -109,17 +109,10 @@ MSPM0UART(Resources res, RawData tx_dma_storage, RawData rx_dma_storage,
           uint32_t irq_priority = 1U);
 ```
 
-- `irq_priority`：UART 中断优先级（默认 `1U`）。取值必须满足 `>= 1U` 且 `< (1U << __NVIC_PRIO_BITS)`，低于 SysTick 时基优先级 `0`；构造时会覆盖 SysConfig 中该实例的中断和优先级设置。
+- `irq_priority`：UART 中断优先级（默认 `1U`），取值范围 `[1U, (1U << __NVIC_PRIO_BITS))`，低于 SysTick 时基优先级 `0`；构造时会覆盖 SysConfig 中该实例的中断和优先级设置。
 
 ## 说明
 
 - `UART::Parity` 支持 `NO_PARITY`、`EVEN`、`ODD`。
-- `stop_bits` 是 `uint8_t` 类型的停止位个数，可接受的取值由各后端规定。
-- `UART` 基类保存 `Read` / `Write` 操作句柄并通过 `.Read.Port()` / `.Write.Port()` 暴露底层 `ReadPort*` / `WritePort*`；端口对象由调用方或平台实现创建和管理。
-
-## 特性总结
-
-- 支持波特率、数据位、停止位、校验方式的完整配置；
-- 基于 `Callback<ErrorCode>`、`AsyncRequest` 与 `MakeSync` 的统一收发接口；
-- 平台无关，便于跨平台适配与封装；
-- 结合底层硬件驱动实现接收发送逻辑，上层代码无需关心派生细节。
+- `stop_bits` 为 `uint8_t` 类型的停止位个数，支持的值由各后端规定。
+- `UART` 基类保存 `Read` 和 `Write` 成员并通过 `.Read.Port()` / `.Write.Port()` 访问底层 `ReadPort*` / `WritePort*`；端口对象由调用方或平台实现创建和管理。

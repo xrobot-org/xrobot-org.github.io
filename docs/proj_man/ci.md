@@ -6,7 +6,7 @@ sidebar_position: 6
 
 # CI 与固件发布
 
-模块仓库和 BSP 的 CI 调用 XRobot 仓库中的共享工作流：模块使用 `module-ci.yml`，BSP 通过平台包装工作流（`bsp-stm32-ci.yml`、`bsp-mspm0-ci.yml`、`bsp-hpm-ci.yml`）委托给共享的 `bsp-ci.yml`，在推送到 `master`、打 `v*` tag 或发布 Release 时上传固件。
+模块仓库和 BSP 的 CI 调用 XRobot 仓库中的共享工作流：模块使用 `module-ci.yml`；BSP 按平台使用 `bsp-stm32-ci.yml`、`bsp-mspm0-ci.yml` 或 `bsp-hpm-ci.yml`（内部调用共享的 `bsp-ci.yml`），在推送到 `master`、打 `v*` tag 或发布 Release 时上传固件。
 
 ---
 
@@ -42,7 +42,7 @@ jobs:
 | `template-args` | `'[]'` | 类模板的模板实参（JSON 列表） |
 | `sources` | 空 | 另外使用的 index URL，每行一个；与官方 index 列出同一个包时以官方为准 |
 | `image` | `ghcr.io/xrobot-org/docker-image-linux:main` | 构建容器 |
-| `apt-packages` | 空 | 额外的 Debian 包（默认不再安装 `libgpiod-dev`，需要时在此填写） |
+| `apt-packages` | 空 | 额外的 Debian 软件包（如使用 Linux GPIO 测试时填 `libgpiod-dev`） |
 | `cmake-options` | 空 | 额外的 CMake 配置参数 |
 | `ctest-regex` | 空 | 非空时构建测试并运行匹配的 CTest |
 | `ctest-timeout` | `15` | 每个 CTest 测试的超时（秒） |
@@ -53,13 +53,13 @@ jobs:
 
 ## BSP CI
 
-BSP 的 CI 通过平台包装工作流委托给共享的 `xrobot-org/XRobot/.github/workflows/bsp-ci.yml`。目前提供三个平台包装工作流：
+BSP 的 CI 按平台调用以下工作流，它们内部调用共享的 `xrobot-org/XRobot/.github/workflows/bsp-ci.yml`：
 
 - `xrobot-org/XRobot/.github/workflows/bsp-stm32-ci.yml@v1`（STM32）
 - `xrobot-org/XRobot/.github/workflows/bsp-mspm0-ci.yml@v1`（TI MSPM0）
 - `xrobot-org/XRobot/.github/workflows/bsp-hpm-ci.yml@v1`（HPMicro HPM）
 
-由于包装工作流通过 `jobs.bsp` 委托调用，GitHub 状态检查名称会带有 `bsp /` 前缀（例如 `build / bsp / check`）。BSP 只需在配置中写出工程名和要构建的配置：
+这些平台工作流经 `jobs.bsp` 调用共享工作流，因此 GitHub 状态检查名称带有 `bsp /` 前缀（例如 `build / bsp / check`）。BSP 在配置中写出工程名和要构建的配置即可：
 
 ```yaml
 name: build
@@ -81,7 +81,7 @@ jobs:
         full
 ```
 
-检查作业和构建作业按 `Modules/modules.yaml` 的 `xrobot:` 和 `User/libxr_config.yaml` 的 `generator:` 固定的版本安装工具。检查作业执行第 1 至 4 步；各构建作业（第 5 步）与检查作业并行运行；发布作业（第 6 步）在检查作业和全部构建作业成功后运行；定时触发（`schedule`）或手动触发时还会运行 `libxr-master` 兼容性金丝雀作业（`continue-on-error: true`）：
+检查作业和构建作业按 `Modules/modules.yaml` 的 `xrobot:` 和 `User/libxr_config.yaml` 的 `generator:` 固定的版本安装工具。检查作业执行第 1 至 4 步；各构建作业（第 5 步）与检查作业并行运行；发布作业（第 6 步）在检查作业和全部构建作业成功后运行；定时触发（`schedule`）或手动触发时，还会运行针对 LibXR master 的定时兼容性构建（`continue-on-error: true`）：
 
 1. 重新生成 BSP 对象（`libxr parse`、`libxr gen`），检查 `generated-files`（默认 `User/app_main.cpp`、`User/app_main.h`、`User/libxr_config.yaml`；STM32 包装工作流另外包含 `User/flash_map.hpp`）与提交一致；
 2. 检查仓库内没有以 CRLF 存储的文本文件（`git ls-files --eol` 中的 `i/crlf`），否则失败并提示 `git add --renormalize .`，见 [`xrobot init`](./README.md#bsp-目录约定) 写入的 `.gitattributes`；
@@ -103,7 +103,7 @@ jobs:
 | `presets` | `''` | `release`、`debug` | `release-flash-xip`、`debug-flash-xip`、`debug-ram` | 每行一个 CMake preset；每个 preset 需有同名的配置与构建 preset，与 `configs` 的每一项各构建一次 |
 | `release-configs` | `''` | `''` | `''` | 发布到 Release 的配置，每行一个，必须出现在 `configs` 中；为空时按[固件发布](#固件发布)默认规则 |
 | `release-presets` | `''` | `release` | `release-flash-xip` | 发布到 Release 的 preset，每行一个，必须出现在 `presets` 中；为空时发布全部 preset |
-| `canary-preset` | `''` | `''` | `''` | 定时 `libxr-master` 金丝雀构建使用的 preset；为空时取第一个 preset 或非 preset 构建 |
+| `canary-preset` | `''` | `''` | `''` | 定时与 LibXR master 联编检查使用的 preset；为空时取第一个 preset，未配置 `presets` 时使用非 preset 构建 |
 | `image` | `ghcr.io/xrobot-org/docker-image-stm32:main` | `ghcr.io/xrobot-org/docker-image-mspm0:main` | `ghcr.io/xrobot-org/docker-image-hpm:main` | 构建容器镜像 |
 | 固件扩展名（包装内部固定） | `elf hex bin` | `elf hex bin` | `elf bin` | 打包和发布的固件扩展名 |
 | 大小工具（包装内部固定） | `arm-none-eabi-size` | `arm-none-eabi-size` | `riscv32-unknown-elf-size` | 用于读取 ELF 段大小的 GNU size 工具 |

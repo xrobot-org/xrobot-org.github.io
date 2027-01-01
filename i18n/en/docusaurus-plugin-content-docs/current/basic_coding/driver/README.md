@@ -8,15 +8,15 @@ sidebar_position: 5
 
 This chapter summarizes LibXR's abstract interfaces for common hardware peripherals.
 
-LibXR device interfaces share the following characteristics:
+Peripheral interfaces share the following conventions:
 
-- Abstract classes standardize naming and behavior while each backend handles platform differences;
-- Asynchronous data transfers notify completion via `Callback<ErrorCode>` and return an `AsyncRequest` handle for pending-window cancellation; synchronous waiting is composed with `MakeSync`;
-- UART exposes `Fixed<Detail::UARTReadOp> Read` and `Fixed<Detail::UARTWriteOp> Write` handles over `ReadPort` / `WritePort` queues;
-- Shared buses (`I2C`, `SPI`) inherit from `LibXR::Bus` and register lightweight device handles (`I2CDevice`, `SPIDevice`) via `RegisterDevice()` during initialization so concurrent requests are serialized by the bus;
-- Interface parameters and configuration structures are strongly typed;
-- Depends on C++20 and LibXR core APIs, usable on both bare-metal and RTOS targets;
-- Each peripheral is trimmed according to platform capabilities and can share system resources (such as shared buses).
+- Abstract base classes define naming and behavior while each backend handles platform differences;
+- Asynchronous transfers report completion through `Callback<ErrorCode>` and return an `AsyncRequest` for cancellation while queued; synchronous waiting uses `MakeSync` around an operation handle;
+- UART accesses `ReadPort` / `WritePort` queues through `Fixed<Detail::UARTReadOp> Read` and `Fixed<Detail::UARTWriteOp> Write`;
+- Shared buses (`I2C`, `SPI`) derive from `LibXR::Bus` and return device handles (`I2CDevice`, `SPIDevice`) from `RegisterDevice()` during initialization so the bus serializes concurrent requests;
+- Parameters and configuration structs are strongly typed;
+- Interfaces require C++20 and LibXR core APIs and run on both bare-metal and RTOS targets;
+- Implementations are trimmed to platform capabilities and can share resources such as buses.
 
 ## Contents
 
@@ -39,16 +39,16 @@ LibXR device interfaces share the following characteristics:
 
 ## Interface Components
 
-Many peripheral base classes include a subset of the following common building blocks, matching their hardware and transaction models:
+Most peripheral base classes implement a subset of the following building blocks based on their hardware and transaction model:
 
-- A `Configuration` struct and corresponding `SetConfig()` method
-- `Read` / `Write` async operation handles or `Read()` / `Write()` methods for streaming or transactional I/O
-- `Enable()` / `Disable()` control methods where the hardware model requires them
-- `Callback<ErrorCode>` parameters for interrupt-driven or asynchronous completion
-- `I2CDevice` / `SPIDevice` handles registered via `RegisterDevice()` and exclusive `BusLock` / `BusLockGuard` locking on shared buses
+- A `Configuration` struct and `SetConfig()` method
+- `Read` / `Write` async operation handles or `Read()` / `Write()` methods
+- `Enable()` / `Disable()` control methods
+- `Callback<ErrorCode>` completion callback parameters
+- `I2CDevice` / `SPIDevice` handles from `RegisterDevice()` and exclusive `BusLock` / `BusLockGuard` locking on shared buses
 
-For UART and other `ReadPort` / `WritePort`-backed channels, see [IO Read/Write Abstraction](../core/core-rw.md) for return timing, status codes, and buffer lifetime rules. For SPI and I2C transfer and scheduling rules, see the Behavior section on each page.
+For UART and other `ReadPort` / `WritePort`-backed channels, return timing, status codes, and buffer lifetime are documented in [IO Read/Write Abstraction](../core/core-rw.md). SPI and I2C transfer and scheduling rules are documented in the Behavior section of each page.
 
-`ADC`, `DAC`, `PowerManager`, `Timebase`, `Flash`, and `HardwareID` expose only the minimal interfaces required by their hardware.
+`ADC`, `DAC`, `PowerManager`, `Timebase`, `Flash`, and `HardwareID` expose only the methods required by their hardware.
 
-Upper-layer code calls through base-class pointers, references, or device handles, allowing the same code to run on `STM32UART`, `ESP32UART`, `LinuxUART`, and other backends.
+Upper-layer code calls through base-class pointers, references, or device handles, so the same code runs on `STM32UART`, `ESP32UART`, `LinuxUART`, and other backends.

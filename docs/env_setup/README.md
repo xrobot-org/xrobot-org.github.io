@@ -79,7 +79,7 @@ VS Code 扩展 [`XRobot.xrobot`](https://marketplace.visualstudio.com/items?item
 
 LibXR 视图按工程根目录识别平台：根目录有 `.ioc` 的是 STM32CubeMX 工程，`app.yaml` 加 `boards/*/*.hpmpc` 的是 HPM 工程，SysConfig 的 `.syscfg` 是 MSPM0 工程。视图显示平台和 `User/libxr_config.yaml` 中的各项设置，设置可以直接修改，修改后重新生成代码；"Generate LibXR Code" 运行 `libxr parse` 和 `libxr gen`，还没有 `libxr_config.yaml` 时则是对应平台的 `libxr stm32 setup`、`libxr mspm0 setup` 或 `libxr hpm setup`。MSPM0 工程的 "Open in SysConfig" 用独立版 SysConfig 打开 `.syscfg`，HPM 工程的 "Open in HPM Pinmux Tool" 用 HPMicro 的 HPM Pinmux Tool 扩展打开 `.hpmpc`。LibXR 视图的 "Pin Layout" 打开芯片的封装图（引脚布局，`libxr pins`）：已选引脚按外设类别着色，MSPM0 的封装取自 SysConfig 工程，面板只读。
 
-扩展 2.0.3 要求 VS Code 1.90 及以上版本（Marketplace 上的 2.0.2 要求 1.108），本地模块支持需要扩展 2.0.3。XRobot 视图需要 xrobot 1.0.2 和 `git`；LibXR 视图需要 libxr，STM32 工程用 6.0.0 即可，MSPM0、HPM 工程和引脚布局需要 6.0.2；两者按上一节安装。扩展在 `PATH`、pip 的用户脚本目录和设置项 `xrobot.cli.extraPath` 中查找这些命令；命令装在虚拟环境中时，把虚拟环境中 `bin` 目录（Windows 上为 `Scripts` 目录）的完整路径写入 `xrobot.cli.extraPath`。MSPM0 工程的解析（运行 SysConfig）和 "Open in SysConfig" 使用设置项 `xrobot.libxr.sysconfigTool` 和 `xrobot.libxr.mspm0SdkDir`，留空时使用环境变量 `SYSCONFIG_TOOL` 与 `MSPM0_SDK_INSTALL_DIR`。
+扩展需要 VS Code 1.90 及以上版本。XRobot 视图需要 xrobot 1.0.2 和 `git`；LibXR 视图需要 libxr 6.0.2（仅使用 STM32 代码生成时 6.0.0 及以上即可），两者按上一节安装。扩展在 `PATH`、pip 的用户脚本目录和设置项 `xrobot.cli.extraPath` 中查找这些命令；命令装在虚拟环境中时，把虚拟环境中 `bin` 目录（Windows 上为 `Scripts` 目录）的完整路径写入 `xrobot.cli.extraPath`。MSPM0 工程的解析（运行 SysConfig）和 "Open in SysConfig" 使用设置项 `xrobot.libxr.sysconfigTool` 和 `xrobot.libxr.mspm0SdkDir`，留空时使用环境变量 `SYSCONFIG_TOOL` 与 `MSPM0_SDK_INSTALL_DIR`。
 
 ## 平台
 

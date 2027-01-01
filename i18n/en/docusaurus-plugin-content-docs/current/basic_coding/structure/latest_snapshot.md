@@ -8,7 +8,7 @@ sidebar_position: 10
 
 `LibXR::LatestSnapshot<T>` is a single-producer, single-consumer mailbox that keeps only the latest complete value.
 
-It suits data of which only the latest value matters. Taking a receive interrupt and a control thread as an example, the interrupt publishes once per feedback frame it receives, and the control thread reads at its own pace, always getting the most recent publication; when the control thread is late, an intermediate publication is overwritten by a later one instead of being queued up.
+It suits data of which only the latest value matters. For example, a receive interrupt publishes once per feedback frame, and a control thread reads at its own pace, always getting the most recent publication; when the control thread is late, an intermediate publication is overwritten by a later one instead of being queued up.
 
 ## Core features
 

@@ -13,18 +13,14 @@ sidebar_position: 4
 
 当前在 `HPM5301` 上完成测试，仅在定义了 `HPM_USB0_BASE` 时参与编译。
 
----
-
 ## 内存与对齐要求
 
 `HPMUSBController` 内部直接包含队列头表（dQH）和传输描述符池（dTD）：
 
 - `qh_`：`QueueHead`（64 字节，`alignas(64)`），数组本身要求 `alignas(2048)`（满足控制器 `ENDPTLISTADDR` 2048 字节对齐要求）。
 - `td_`：`TransferDescriptor`（32 字节，`alignas(32)`），池容量为 `MAX_ENDPOINTS * 2 * 2`。
-- **设备对象本身必须置于无 D-Cache 且 USB DMA 可达的内存**（例如 `HPM5301` 的 DLM），各端点数据缓冲区也须满足 DMA 可达要求。
+- 设备对象本身须放在无 D-Cache 且 USB DMA 可达的内存中（例如 `HPM5301` 的 DLM），各端点数据缓冲区也须满足 DMA 可达要求。
 - 构造前 BSP 须先配置好 USB 外设时钟与引脚；设备驱动内部通过 `core_local_mem_to_sys_address()` 转换 DMA 地址。
-
----
 
 ## 构造参数与端点配置
 
@@ -88,8 +84,6 @@ LibXR::HPMUSBDevice usb_dev(
 usb_dev.Init(false);
 usb_dev.Start(false);
 ```
-
----
 
 ## 中断转发与运行注意事项
 

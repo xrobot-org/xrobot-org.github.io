@@ -69,7 +69,7 @@ USB CDC on an FS device (an STM32F103 project):
   usb_fs.Start(false);
 ```
 
-`CDCUart` uses EP1 for data and EP2 for notifications; its last three arguments are the CDC receive FIFO, transmit FIFO and queue length. OTG and FSDEV devices include the split headers `stm32_usb_otg.hpp` and `stm32_usb_fsdev.hpp` respectively; the last argument of the device constructor uses `STM32HardwareID().Data()` (`stm32_hardware_id.hpp`) to supply the 12-byte STM32 unique ID as the USB serial number. See [XRUSB Stack](/docs/xrusb) for the USB device stack.
+`CDCUart` uses EP1 for data and EP2 for notifications; its last three arguments are the CDC receive FIFO, transmit FIFO and queue length. OTG and FSDEV devices include `stm32_usb_otg.hpp` and `stm32_usb_fsdev.hpp` respectively; the last argument of the device constructor uses `STM32HardwareID().Data()` (`stm32_hardware_id.hpp`) to supply the 12-byte STM32 unique ID as the USB serial number. See [XRUSB Stack](/docs/xrusb) for the USB device stack.
 
 ## Terminal Code Examples
 

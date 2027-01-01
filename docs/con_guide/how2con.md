@@ -145,7 +145,7 @@ npm test
 
 ### BSP
 
-STM32、MSPM0 和 HPM BSP 的 CI 分别调用平台包装工作流 `bsp-stm32-ci.yml`、`bsp-mspm0-ci.yml` 和 `bsp-hpm-ci.yml`（均委托给共享的 `bsp-ci.yml`）：重新生成 `User/app_main.cpp` 等文件并与提交的版本比较，检查文本文件以 LF 存储，运行 `xrobot format --check` 和 `xrobot setup --frozen`，再构建每份配置，见 [CI 与固件发布](../proj_man/ci.md#bsp-ci)。其他 BSP 运行各自仓库 `.github/workflows/` 中的工作流。提交前运行：
+STM32、MSPM0 和 HPM BSP 的 CI 分别调用 `bsp-stm32-ci.yml`、`bsp-mspm0-ci.yml` 和 `bsp-hpm-ci.yml`（内部调用共享的 `bsp-ci.yml`）：重新生成 `User/app_main.cpp` 等文件并与提交的版本比较，检查文本文件以 LF 存储，运行 `xrobot format --check` 和 `xrobot setup --frozen`，再构建每份配置，见 [CI 与固件发布](../proj_man/ci.md#bsp-ci)。其他 BSP 运行各自仓库 `.github/workflows/` 中的工作流。提交前运行：
 
 ```bash
 xrobot format --check

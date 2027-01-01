@@ -6,20 +6,20 @@ sidebar_position: 1
 
 # Topic Basics, Subscription Models, and Dispatch Semantics
 
-`Topic` is the core object of the LibXR message system. It represents one **in-process, exact-typed** publish-subscribe channel:
+`Topic` is the core object of the LibXR message system. It represents one **in-process, strongly typed** publish-subscribe channel:
 
 - each publish is dispatched synchronously to registered subscribers;
-- it supports synchronous, asynchronous, queued, and callback consumption styles;
+- it supports synchronous, asynchronous, and callback consumption styles;
 - it does not keep the latest message;
-- the runtime contract is defined by `payload_type_id + payload_size + payload_alignment`;
-- `Topic` and `Topic::Domain` identify names solely by 32-bit CRC32 without storing or comparing strings; callers must avoid CRC32 collisions within a domain and across domains (collisions alias, raising fatal errors on contract mismatches in all builds).
+- the type contract is defined by `payload_type_id`, `payload_size`, and `payload_alignment`;
+- `Topic` and `Topic::Domain` identify names solely by 32-bit CRC32 without storing or comparing strings; avoid CRC32 collisions within a domain and across domains (collisions are treated as the same object and trigger a fatal error in all builds if the type, size, alignment, or multi-publisher setting differs).
 
 ## Naming Domain `Topic::Domain`
 
-`Topic::Domain` groups topics under a naming scope. Its global domain registry is implemented as a mutex-free intrusive lock-free list (`DomainNode` holds `std::atomic<DomainNode*> next_` and `std::atomic<LockFreeList::BaseNode*> topics_head_`) and is allocate-only:
+`Topic::Domain` groups topics under a naming scope. The global domain registry is allocate-only and does not depend on OS mutexes:
 
-- mutex-free: safe during static construction, `tx_application_define`, and post-scheduler context (including on ThreadX);
-- concurrent first-time creation of an identical unregistered domain is forbidden (`REQUIRE(false)`).
+- it can be used during static construction, ThreadX `tx_application_define`, and after the scheduler starts;
+- do not create the same unregistered domain name concurrently from multiple threads (triggers `REQUIRE(false)`).
 
 ```cpp
 LibXR::Topic::Domain domain("sensor");
@@ -52,11 +52,11 @@ static Topic CreateTopic(const char* name,
 A topic name is created on the first call; later calls return the same topic:
 
 - `multi_publisher` is fixed by the first creation; topics are allocate-only;
-- concurrent first-time creation of the same unregistered name is forbidden (`REQUIRE(false)`);
+- do not create the same unregistered topic name concurrently from multiple threads (triggers `REQUIRE(false)`);
 - getting it again with a different type, size, or alignment, or requesting `multi_publisher` on an existing single-publisher topic, raises a fatal error in all builds (including Release builds);
 - on ThreadX, `multi_publisher = true` requires `tx_application_define` or post-scheduler context.
 
-There is also a lower-level constructor using the explicit runtime type contract:
+There is also a lower-level constructor using the explicit type, size, and alignment:
 
 ```cpp
 Topic(const char* name,
@@ -67,7 +67,7 @@ Topic(const char* name,
       bool multi_publisher = false);
 ```
 
-Most business code should prefer `CreateTopic<T>()` rather than manually passing type metadata.
+Most callers should use `CreateTopic<T>()` rather than passing type, size, and alignment manually.
 
 ## Publish Semantics
 
@@ -93,7 +93,7 @@ topic.PublishFromCallback(temp, LibXR::MicrosecondTimestamp(2000), true);
 
 Constraints:
 
-- the published type must match the topic's exact runtime contract;
+- the published type must match the topic's type, size, and alignment;
 - `Publish()` / `PublishFromCallback()` take a non-const lvalue; the payload type satisfies `TopicPayload`: a non-reference, non-cv, non-polymorphic object type that is default-constructible, copy-assignable, and trivially destructible;
 - a topic with `multi_publisher = false` (the default) has a single publisher; concurrent publishing is a usage error, detected through an atomic state and asserted in Debug builds;
 - a topic with `multi_publisher = true` serializes publishers from several threads with a `Mutex` and is published with `Publish()` only; `PublishFromCallback()` on it asserts in Debug builds;

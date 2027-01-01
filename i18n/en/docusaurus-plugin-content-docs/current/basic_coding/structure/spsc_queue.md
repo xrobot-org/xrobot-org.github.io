@@ -27,7 +27,7 @@ queue.Pop(value);
 
 - the template layer maps `T` to a fixed-size byte payload;
 - the implementation reuses `SPSCQueueBase`;
-- the queue does not manage complex object lifetime internally;
+- moves elements as bytes without calling constructors or destructors;
 - it supports `Push/Pop/Peek` and batch helpers;
 - it also exposes `PushWithWriter()` / `PopWithReader()` for callback-style batched access.
 

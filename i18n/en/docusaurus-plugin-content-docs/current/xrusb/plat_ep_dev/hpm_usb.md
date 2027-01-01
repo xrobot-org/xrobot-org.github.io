@@ -13,18 +13,14 @@ sidebar_position: 4
 
 It is currently tested on `HPM5301` and compiled when `HPM_USB0_BASE` is defined.
 
----
-
 ## Memory and alignment requirements
 
 `HPMUSBController` embeds the queue-head table (dQH) and transfer-descriptor pool (dTD) directly:
 
 - `qh_`: `QueueHead` (64 bytes, `alignas(64)`), with the array itself `alignas(2048)` to satisfy the controller `ENDPTLISTADDR` 2048-byte alignment requirement.
 - `td_`: `TransferDescriptor` (32 bytes, `alignas(32)`), pool capacity `MAX_ENDPOINTS * 2 * 2`.
-- **The device object itself must reside in uncached, USB DMA-accessible memory** (for example, `HPM5301` DLM), and all endpoint data buffers must also be DMA-accessible.
+- Place the device object in uncached, USB DMA-accessible memory (for example, `HPM5301` DLM); all endpoint data buffers must also be DMA-accessible.
 - The BSP must configure USB peripheral clocks and pins before constructing the device; the driver translates addresses via `core_local_mem_to_sys_address()`.
-
----
 
 ## Constructor and endpoint configuration
 
@@ -88,8 +84,6 @@ LibXR::HPMUSBDevice usb_dev(
 usb_dev.Init(false);
 usb_dev.Start(false);
 ```
-
----
 
 ## Interrupt forwarding and runtime notes
 

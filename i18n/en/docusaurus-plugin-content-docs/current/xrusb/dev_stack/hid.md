@@ -99,14 +99,14 @@ During initialization, the class typically:
 3. If `enable_out_endpoint` is enabled in the constructor: allocates Interrupt OUT and configures it with `RX_REPORT_LEN`
 4. Generates and submits the configuration-descriptor block (Interface + HID Descriptor + Endpoint Descriptors)
 5. Registers endpoint completion callbacks (IN required; OUT optional)
-6. Atomically publishes `sender_ep_ = in_ep_` for sender slot-borrow checks
+6. Stores `sender_ep_ = in_ep_` so the send path can verify binding before borrowing a slot
 7. If OUT is enabled: starts the first OUT receive (subsequent receives are re-armed automatically)
 
 ### 3.2 Unbind (Release)
 
 During unbind, the class typically:
 
-- Atomically clears `sender_ep_`, then closes and returns IN/OUT endpoints to `EndpointPool`
+- Clears `sender_ep_`, then closes and returns IN/OUT endpoints to `EndpointPool`
 - Sets endpoint pointers to null
 
 ---

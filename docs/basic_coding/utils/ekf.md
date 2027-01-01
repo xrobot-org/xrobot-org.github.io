@@ -6,9 +6,9 @@ sidebar_position: 10
 
 # 扩展卡尔曼滤波器（EKF）
 
-`EKF<StateDim, Scalar, StateOps>` 是一个基于 Eigen 的固定尺寸扩展卡尔曼滤波器，状态维度和标量类型均在编译期确定，运行期不分配堆内存。
+`EKF<StateDim, Scalar, StateOps>` 是基于 Eigen 的固定尺寸扩展卡尔曼滤波器。维度和标量类型在编译期固定，运行期不分配堆内存。
 
-适用范围包括欧氏状态空间，以及由调用方通过无状态 `StateOps::Add` 和自定义残差函数 `z_subtract` 处理周期角回绕的模型；不承担 SO(3)/四元数 ESKF 的复位雅可比与群重投影。
+状态更新通过无状态策略 `StateOps::Add` 完成，观测残差支持传入自定义函数 `z_subtract`（例如用于处理角度回绕）。
 
 ## 模板参数与头文件
 
@@ -20,9 +20,9 @@ template <int StateDim, typename Scalar = DefaultScalar,
 class EKF;
 ```
 
-- `StateDim`：状态向量维度，必须大于 0；
-- `Scalar`：浮点类型，仅支持 `float` 或 `double`，默认 `LIBXR_DEFAULT_SCALAR`；
-- `StateOps`：无状态状态加法策略类型（须满足 `std::is_empty_v<StateOps>`），提供静态函数 `Add(const StateVector&, const StateVector&)` 返回兼容的固定维度状态向量表达式；默认 `DefaultStateAdd` 直接执行 `state + delta`。
+- `StateDim`：状态向量维度，必须大于 0。
+- `Scalar`：浮点类型，仅支持 `float` 或 `double`，默认 `LIBXR_DEFAULT_SCALAR`。
+- `StateOps`：无状态状态加法策略（满足 `std::is_empty_v<StateOps>`），提供静态函数 `Add(const StateVector&, const StateVector&)` 并返回兼容的固定维度向量表达式；默认 `DefaultStateAdd` 执行 `state + delta`。
 
 常用类型别名：
 
@@ -41,12 +41,12 @@ template <int MeasDim> using KalmanGain = Eigen::Matrix<Scalar, StateDim, MeasDi
 ```cpp
 enum class [[nodiscard]] Status : uint8_t
 {
-  OK = 0,                         // 成功并已提交更新
-  NON_FINITE_INPUT = 1,           // 输入或内部状态含 NaN/Inf
-  INVALID_GATE_THRESHOLD = 2,     // 门控阈值非有限或为负
+  OK = 0,                            // 成功并已提交更新
+  NON_FINITE_INPUT = 1,              // 输入或内部状态含 NaN/Inf
+  INVALID_GATE_THRESHOLD = 2,        // 门控阈值非有限或为负
   INVALID_INNOVATION_COVARIANCE = 3, // 新息协方差 LLT 分解失败
-  REJECTED_BY_GATE = 4,           // 被 NIS 门控拒绝
-  NON_FINITE_RESULT = 5,          // 中间或候选结果非有限
+  REJECTED_BY_GATE = 4,              // 被 NIS 门控拒绝
+  NON_FINITE_RESULT = 5,             // 中间或候选结果非有限
 };
 
 template <int MeasDim>
@@ -64,8 +64,9 @@ struct UpdateOptions
 };
 ```
 
-- 全部非 `OK` 返回路径均保持当前状态与协方差不变。
-- `UpdateDiagnostics` 仅在算出有限先验新息与有限非负 NIS 后写入；在 `REJECTED_BY_GATE`、后续步骤导致的 `NON_FINITE_RESULT` 与 `OK` 时均保留当次结果，在更早期错误返回时保持原值不变。
+返回非 `OK` 时，当前状态与协方差保持不变。
+
+`UpdateDiagnostics` 在算出有限先验新息与有限非负 NIS 后写入：`OK`、`REJECTED_BY_GATE` 及后续步骤触发的 `NON_FINITE_RESULT` 会保留当次结果，更早返回错误时保持原值。
 
 ## 常用接口
 
@@ -82,7 +83,7 @@ Status Predict(const TransitionMatrix& F, const StateCovariance& Q);
 template <typename TransitionFn>
 Status Predict(const TransitionMatrix& F, const StateCovariance& Q, TransitionFn&& f);
 
-// 观测更新：线性、非线性、自定义残差、完整非线性+自定义残差
+// 观测更新：线性、非线性、自定义残差、非线性加自定义残差
 template <int MeasDim>
 Status Update(const MeasVector<MeasDim>& z, const ObservationMatrix<MeasDim>& H,
               const MeasCovariance<MeasDim>& R,
@@ -105,19 +106,20 @@ Status Update(const MeasVector<MeasDim>& z, const ObservationMatrix<MeasDim>& H,
               ResidualFn&& z_subtract, const UpdateOptions<MeasDim>& options = {});
 ```
 
-回调约束：
+回调签名要求：
 
-- `f` 签名为 `(const StateVector&) -> StateVector`（或同尺寸同标量 Eigen 表达式）；
-- `h` 签名为 `(const StateVector&) -> MeasVector<MeasDim>`；
-- `z_subtract` 签名为 `(const MeasVector<MeasDim>&, const MeasVector<MeasDim>&) -> MeasVector<MeasDim>`；
-- 回调不应抛异常、分配堆内存或重入同一个 `EKF` 实例。
+- `f`：`(const StateVector&) -> StateVector`（或同尺寸同标量 Eigen 表达式）；
+- `h`：`(const StateVector&) -> MeasVector<MeasDim>`；
+- `z_subtract`：`(const MeasVector<MeasDim>&, const MeasVector<MeasDim>&) -> MeasVector<MeasDim>`。
 
-## 数值实现细节
+回调内不应抛异常、分配堆内存或重入同一个 `EKF` 实例。
 
-- 构造函数、`Reset()`、`Predict()` 与 `Update()` 均通过对严格下三角元素取均值（保持对角元不动）对称化协方差矩阵。
-- `Update()` 仅执行一次 `Eigen::LLT` 分解，同时求解卡尔曼增益与可选的白化新息平方（NIS）。
-- 协方差更新采用对称化 Joseph 形式：`(I - K H) P (I - K H)ᵀ + K R Kᵀ`，有助于维持对称性与半正定性。
-- 调用方须保证初始 `P0`、过程噪声 `Q` 与观测噪声 `R` 有限且对称半正定（PSD）。
+## 数值实现
+
+- 构造函数、`Reset()`、`Predict()` 与 `Update()` 都会对协方差矩阵的非对角元对称取均值，对角元保持原值。
+- `Update()` 只执行一次 `Eigen::LLT` 分解，同时求解卡尔曼增益和可选的归一化新息平方（NIS）。
+- 协方差更新采用对称化 Joseph 形式：`(I - K H) P (I - K H)ᵀ + K R Kᵀ`。
+- 调用方需传入有限且对称半正定（PSD）的 `P0`、`Q` 和 `R`。
 
 ## 使用示例
 

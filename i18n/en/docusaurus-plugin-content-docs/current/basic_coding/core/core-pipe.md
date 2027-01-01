@@ -8,16 +8,12 @@ sidebar_position: 12
 
 `Pipe` (`src/core/libxr_pipe.hpp`) connects a `WritePort` and a `ReadPort` through a single SPSC byte queue: the writer allocates the queue and copies payload bytes into it, while the reader borrows the same queue and reads directly with no extra copy. It is used for data forwarding and loopback tests between threads, tasks, or ISRs and tasks.
 
----
-
 ## Feature Overview
 
 - The write port allocates a `buffer_size`-byte SPSC queue; the read port binds and consumes that queue directly.
 - The write port operates in admission-completion mode (`queue_size == 0`): writes complete as soon as bytes are queued and the reader is notified, without waiting for the reader to drain the queue. Pending reads are satisfied inside the write call and invoke their callback inline.
 - Bytes appended through `WritePort::Stream` become readable before `Commit()`, which notifies pending reads.
 - Both endpoints report completion via `Callback<ErrorCode>`. Wrap `GetReadPort()` / `GetWritePort()` with [`MakeSync`](./core-op.md) when blocking waits are needed.
-
----
 
 ## Public API
 
@@ -42,8 +38,6 @@ class Pipe
 - `buffer_size`: shared queue capacity in bytes; must be greater than `0` and cannot change after construction.
 - `Pipe` exposes no `Size()` method directly; access port queries via `GetReadPort()` / `GetWritePort()`.
 - Destruction neither cancels pending requests nor frees queue storage; ensure related requests, callbacks, and owning `Stream` objects have finished before destroying the `Pipe`.
-
----
 
 ## Usage
 

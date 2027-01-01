@@ -88,7 +88,7 @@ struct InfoStrings {
 Return rules:
 
 - Returned strings include a trailing NUL.
-- If truncated, the result is guaranteed to end with a NUL.
+- If truncated, the result still ends with a NUL.
 
 ---
 
@@ -154,13 +154,13 @@ Key points:
   - `transfer_abort = false`
   - `swj_clock_hz = 1MHz` and synchronize to `swd_link`
   - SWJ shadow defaults: SWDIO=1, nRESET=1, SWCLK=0
-- Reset channels, atomically publish `in_ep_ref_ = data_in_` (making `IsInited()` true), wake the worker, and arm OUT reception via `TopUpReceives()`.
+- Reset channels, record `in_ep_ref_ = data_in_` (making `IsInited()` return `true`), wake the worker, and arm OUT reception via `TopUpReceives()`.
 
 ### 5.2 `UnbindEndpoints(endpoint_pool, in_isr)`
 
 Key points:
 
-- Atomically clear `in_ep_ref_`, reset channels, request USB abort and wake the worker, and close the debug-port backend.
+- Clear `in_ep_ref_`, reset channels, request USB abort and wake the worker, then close the debug-port backend.
 - Close and release IN/OUT endpoints back to the pool.
 - Reset shadow defaults (SWDIO=1, nRESET=1, SWCLK=0).
 

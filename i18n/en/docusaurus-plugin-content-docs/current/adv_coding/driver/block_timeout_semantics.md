@@ -6,89 +6,69 @@ sidebar_position: 4
 
 # Timeout and Completion Handoff
 
-This page describes timeout semantics in `MakeSync` synchronous wait paths: after the caller stops waiting, whether underlying work continues, and how late completions avoid waking the wrong waiter or touching destroyed storage.
+This page explains timeout semantics on `MakeSync` waiting paths: whether underlying work continues after the caller stops waiting, and how late completions are prevented from waking later waiters or touching destroyed storage. For full state machines and bitfield layouts, see [I/O Completion Semantics and Port State Machines](../core/rw_semantics.md).
 
-## 1. What a Timeout Actually Means
+## 1. Scope of a Timeout
 
-A timeout passed to `MakeSync` bounds the caller's synchronous wait window rather than guaranteeing that every piece of backend work is aborted.
+A timeout passed to `MakeSync` bounds the caller's waiting window; underlying work is not always undone:
 
-- For `ReadPort`, an unfinished software read can be cancelled via `AsyncRequest::Cancel(CancelReason::TIMEOUT, false)`. `SyncCore` waits for the cancel or completion handoff before returning, ensuring the destination buffer is no longer accessed.
-- For `WritePort`, accepted bytes have already been copied into the byte queue. Timeout does not withdraw them, and the backend may continue transmitting. Returning `ErrorCode::TIMEOUT` does not mean the command was not sent.
-- For transaction-style `SPI / I2C` drivers, stopping DMA, resetting peripherals, or reclaiming staging buffers is the driver's responsibility; a software sync core cannot perform those hardware actions.
+- On `ReadPort`, a pending software read can be cancelled with `AsyncRequest::Cancel(CancelReason::TIMEOUT, false)`. `SyncCore` waits for the cancel or completion handoff before returning so the caller's receive buffer is no longer accessed afterward.
+- On `WritePort`, accepted bytes are already copied into the port queue. After returning `ErrorCode::TIMEOUT`, queued data continues transmitting in the background.
+- On transactional devices such as `SPI / I2C`, stopping DMA, resetting peripherals, or reclaiming staging buffers depends on the specific driver.
 
-## 2. Why Cancel Handoff and Detach Semantics Exist
+## 2. Cancel Handoff and Background Draining
 
-If a timeout simply cleared wait state and returned immediately:
+If a timeout simply cleared wait state and returned, a late completion could post the semaphore again or access a destroyed callback block and semaphore. LibXR uses two strategies:
 
-1. the caller would return `ErrorCode::TIMEOUT`;
-2. the underlying request would complete later;
-3. the late completion would post the old semaphore again or touch a destroyed callback block and semaphore.
+- `SyncCore` applies to `ReadPort` / `UARTReadOp` and other operations supporting `AsyncRequest::Cancel()`. On timeout it issues a generation-checked software cancel and waits for `NotifyComplete()` handoff so the request has finished on return.
+- `SyncOrderedCore` applies to `WritePort` / `UARTWriteOp` tagged with `IS_ORDERED_WRITE = true`. On timeout it clears `waiting_bit` and returns `ErrorCode::TIMEOUT`; queued requests keep completing and the persistent `SyncOrderedCore` decrements `pending_count` until drained.
 
-LibXR handles this with two strategies:
+See [I/O Completion Semantics and Port State Machines](../core/rw_semantics.md#2-asyncrequest-and-makesync-cores) for the `BeginSubmit`, `TryPrepareSubmit`, and atomic transition steps.
 
-- **Cancellable operations (`SyncCore`)**: used for `ReadPort` / `UARTReadOp` and other operations supporting `AsyncRequest::Cancel()`. On timeout, the wrapper requests generation-checked cancellation and waits for `NotifyComplete()` before returning.
-- **Ordered FIFO writes (`SyncOrderedCore`)**: used for `WritePort` / `UARTWriteOp` (`IS_ORDERED_WRITE = true`). On timeout, the wrapper clears `waiting_bit`, detaches, and returns `ErrorCode::TIMEOUT`; admitted requests complete in the background and are drained by the persistent `SyncOrderedCore`.
+## 3. Persistent Lifetime Requirement
 
-## 3. `SyncCore` and `SyncOrderedCore` Handoff Details
-
-### 3.1 `SyncCore` (Cancel, Then Await Handoff)
-
-`SyncCoreBase` uses `phase_` (`SUBMITTING`, `WAITING`, `COMPLETED`) and `Semaphore sem_{0}`:
-
-- Before submitting, it sets `phase_` to `SUBMITTING` and records `begin_ms` for positive finite timeouts.
-- When `sem_.Wait(remaining_ms)` returns `ErrorCode::TIMEOUT`, it calls `req.Cancel(CancelReason::TIMEOUT, false)` and then `WaitClaimedNotification(sem_)` to wait for the handoff, returning `result_` (`ErrorCode::TIMEOUT` if cancellation won, or `ErrorCode::OK` if completion won the race).
-- Only the path that transitions `WAITING -> COMPLETED` posts `sem_.PostFromCallback(in_isr)`, preventing duplicate posts.
-
-### 3.2 `SyncOrderedCore` (Detach and Drain)
-
-`SyncOrderedCore` packs `pending_count` (bits 1..31) and `waiting_bit` (bit 0) into `state_`:
-
-- When `sem_.Wait(remaining_ms)` returns `ErrorCode::TIMEOUT`, it checks `waiting_bit`:
-  - `waiting_bit == 0`: completion already cleared `state_` and posted `sem_`. The caller drains that permit via `WaitClaimedNotification(sem_)` and returns the actual `result_`.
-  - `waiting_bit == 1`: clears `waiting_bit` with CAS and returns `ErrorCode::TIMEOUT`. Later completions decrement `pending_count` without touching `sem_`.
-
-**Persistent lifetime requirement**: `SyncOrderedCore` (and its owning `MakeSync` wrapper) is queued into `WritePort` as a `CallbackBlockHeader<ErrorCode>`. Whenever a write can time out, store the wrapper in member or `static` storage rather than a short-lived stack local destroyed on return.
+`SyncOrderedCore` (and the enclosing `MakeSync` wrapper) is queued into `WritePort` as a `CallbackBlockHeader<ErrorCode>`. When timeouts are possible, the wrapper must live in member or `static` storage rather than in a stack variable destroyed on function return.
 
 ## 4. Common Mistakes
 
-### 4.1 Short-Lived Local `MakeSync` Wrappers
+### 4.1 Short-Lived Stack `MakeSync` Wrappers
 
-Constructing a temporary `MakeSync(uart.Write, std::chrono::milliseconds{100})` inside a function that can return on timeout destroys the stack frame while the queued write is still in flight. When `CompleteThunk` fires later, it accesses a dangling `SyncOrderedCore` and semaphore. Store wrappers in member or `static` storage instead.
+Creating a temporary `MakeSync(uart.Write, std::chrono::milliseconds{100})` inside a function that can time out destroys the stack frame on timeout return. A late write completion running `CompleteThunk` then accesses a dangling `SyncOrderedCore` and semaphore. Store the wrapper in a class member or `static` object.
 
-### 4.2 Treating Stale Semaphore Tokens as Current Completion
+### 4.2 Treating a Stale Semaphore Permit as the Current Completion
 
-If a semaphore is reused without gating ownership through `waiting_bit` or `phase_`, a leftover permit from a timed-out call can be misread as completion of the next call. Both `SyncCore` and `SyncOrderedCore` decide ownership in atomic state; the semaphore only wakes the waiter.
+If a semaphore does not track ownership through `waiting_bit` or `phase_`, treating `sem.Wait() == OK` as completion misinterprets a leftover permit from a timed-out call. Both `SyncCore` and `SyncOrderedCore` decide ownership through atomic state and use the semaphore only for wakeup.
 
 ### 4.3 Reporting Success Before Updating the Caller Buffer
 
-On synchronous-facade read paths, reporting success while data remains in a staging buffer or writing to caller memory after timeout causes inconsistent reads. Ports and drivers must finish copying before signaling completion and finish cancel/timeout handoff before returning.
+On synchronous wrappers over asynchronous reads, reporting success while data stays in an intermediate buffer—or letting a late write overwrite caller storage after timeout—leaves the caller with inconsistent data. Drivers and ports must finish copying before reporting completion and stop accessing the caller buffer before the cancel/timeout handoff returns.
 
 ### 4.4 Assuming Write Timeout Means Not Sent
 
-Retrying a non-idempotent command after a write timeout can transmit it twice. Handle deduplication at the protocol layer using sequence numbers or acknowledgements.
+For non-idempotent commands, retrying immediately after a write timeout can execute the command twice. Protocol layers should handle this with sequence numbers, acknowledgments, or deduplication.
 
-## 5. Timeout vs. Completion Race
+## 5. Races Between Timeout and Completion
 
-| Race winner | `SyncCore` (`ReadPort`) | `SyncOrderedCore` (`WritePort`) |
+| Winner | `SyncCore` (`ReadPort`) | `SyncOrderedCore` (`WritePort`) |
 | --- | --- | --- |
-| Timeout wins | `CancelByGen(TIMEOUT)` withdraws the request, reports `TIMEOUT`, and wakes the waiter; returns `TIMEOUT` | CAS clears `waiting_bit` and returns `TIMEOUT`; queued requests finish detached and drain |
-| Completion wins | `Publish()` finishes copying first; waiter completes the handoff and returns `OK` | Completion clears `waiting_bit` and posts `sem_`; caller drains the permit and returns actual `result_` |
+| Timeout wins | `CancelByGen(TIMEOUT)` withdraws the request, the callback records `TIMEOUT` and wakes the waiter, returning `TIMEOUT` | CAS clears `waiting_bit` and returns `TIMEOUT`; queued bytes continue transmitting and draining in the background |
+| Completion wins | `Publish()` already copied the bytes and completed; returns `OK` after handoff | The completion callback cleared `waiting_bit` and posted `sem_`; the timeout path drains the permit and returns actual `result_` |
 
-A finite timeout therefore bounds the wait window rather than acting as a strict wall-clock limit; atomic state at the race decides the final result.
+A finite timeout bounds the wait window; the exact return time also includes the cancel or completion handoff, and atomic state at the race point determines the final result.
 
 ## 6. Clearing Queues and Hardware Abort
 
-`ReadPort::ClearQueuedData()` discards queued bytes and returns `BUSY` while a request is active. It consumes no generation ticket, does not cancel pending reads, and does not stop UART/DMA.
+`ReadPort::ClearQueuedData()` discards only queued bytes and returns `BUSY` while a request is active. It consumes no generation ticket, cancels no pending read, and does not stop UART/DMA.
 
-Any concrete abort, reconfiguration, or reset path must stop hardware DMA, prevent old completions from accessing released storage, and settle port state itself.
+In reconfigure, abort, or reset paths, each driver must ensure old DMA activity has stopped, old completion paths will not access freed external storage, and port state handoff is complete.
 
-## 7. Checklist
+## 7. Review Checklist
 
 When reviewing a synchronous I/O path that can time out, verify:
 
-- the wrapper lives in storage that outlasts all in-flight and detached completions;
-- ownership after timeout is handled by `SyncCore` cancel handoff or `SyncOrderedCore` `waiting_bit` detach;
-- a late completion cannot wake an already-returned or reused waiter;
-- on successful read return, caller-visible buffers are already updated;
-- after a read timeout returns, no path can still access the caller buffer;
-- after a write timeout returns, callers account for the possibility that admitted bytes still transmit.
+- The wrapper lives in storage that outlives all unfinished calls and late completions;
+- Post-timeout ownership is isolated through `SyncCore` cancel handoff or `SyncOrderedCore`'s `waiting_bit`;
+- Late completions cannot wake a waiter that has already returned or been reused;
+- Caller receive buffers are updated before a successful read returns;
+- No path accesses the caller receive buffer after a read returns `TIMEOUT`;
+- Callers handle write timeouts assuming admitted bytes may still be transmitted.

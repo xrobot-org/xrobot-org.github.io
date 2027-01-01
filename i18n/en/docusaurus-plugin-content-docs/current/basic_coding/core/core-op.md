@@ -6,34 +6,34 @@ sidebar_position: 11
 
 # Async Requests and Sync Wrappers
 
-LibXR reports asynchronous I/O completion through `Callback<ErrorCode>`, paired with a lightweight receipt and cancel handle (`AsyncRequest` in `src/core/rw/async_request.hpp`) and external synchronous waiting wrappers (`MakeSync` in `src/core/rw/make_sync.hpp`).
+LibXR reports asynchronous I/O completion through `Callback<ErrorCode>`, paired with the `AsyncRequest` handle (`src/core/rw/async_request.hpp`) and the `MakeSync` synchronous waiting wrapper (`src/core/rw/make_sync.hpp`).
 
 ## 1. Completion Callback Model
 
-All asynchronous read and write entry points accept an optional `Callback<ErrorCode>` and a `bool in_isr = false` context flag:
+Every asynchronous read and write entry point takes an optional `Callback<ErrorCode>` and a `bool in_isr = false` context flag:
 
-- A callback has the signature `void(bool in_isr, Args..., ErrorCode result)` when created via `Callback<ErrorCode>::Create`.
-- Callbacks run inline in the context that completes or cancels the request, which may be an ISR or the submitting call itself.
-- Requests rejected during submission (`NOT_SUPPORT`, `BUSY`, `SIZE_ERR`, `FULL`) do not invoke the callback.
-- The callback object and its bound target must remain valid until the request completes or is cancelled.
+- A callback has the signature `void(bool in_isr, Args..., ErrorCode result)` when created with `Callback<ErrorCode>::Create`.
+- Callbacks run directly in the context that completes or cancels the request, which may be an ISR or the submitting call itself.
+- Requests rejected at submission (`NOT_SUPPORT`, `BUSY`, `SIZE_ERR`, `FULL`) do not invoke the callback.
+- Keep the callback object and its bound target valid until the request completes or is cancelled.
 
 ## 2. `AsyncRequest` and Helper Types
 
-`src/core/rw/async_request.hpp` defines the following core types:
+`src/core/rw/async_request.hpp` defines the following public types:
 
 ### `CancelReason`
 
 ```cpp
 enum class CancelReason : uint8_t
 {
-  ABORTED = 0U,  // Cancelled explicitly by caller
-  TIMEOUT = 1U,  // Cancelled due to timeout expiry
+  ABORTED = 0U,  // Cancelled explicitly by the caller
+  TIMEOUT = 1U,  // Cancelled on timeout
 };
 ```
 
 ### `AsyncRequest`
 
-`AsyncRequest` is a zero-heap, zero-hidden-thread value receipt and cancel handle. On ARM32 it occupies 8 bytes (`2 * sizeof(void*)`), with static assertions enforcing `std::is_trivially_copyable_v` and `std::is_trivially_destructible_v`.
+`AsyncRequest` is a value-type submission receipt and cancel handle. It occupies 8 bytes (`2 * sizeof(void*)`) on ARM32, is trivially copyable and trivially destructible, and performs no heap allocation.
 
 ```cpp
 class AsyncRequest
@@ -51,19 +51,19 @@ class AsyncRequest
 };
 ```
 
-`AsyncRequest` stores two fields (`void* target_` and `uint32_t word_`):
+`AsyncRequest` represents two public states:
 
-| State | `target_` | `word_` layout | `SubmitResult()` | `Cancel(...)` behavior |
-| --- | --- | --- | --- | --- |
-| Inert receipt (rejected, default-constructed, or completed inline) | `nullptr` | Low byte holds `ErrorCode` (default `ErrorCode::EMPTY`) | Returns the stored terminal `ErrorCode` | No-op |
-| Live cancel handle (parked in `PENDING`) | Pointer to target (`ReadPort` or external domain node) | Top 4 bits hold `Kind` (`READ_PORT = 0`, `EXTERNAL = 1`); low 28 bits hold a nonzero generation ticket (`1..0x0FFFFFFF`) | Always returns `ErrorCode::OK` | Requests generation-checked software cancel |
+| State | When produced | `SubmitResult()` | `Cancel(...)` behavior |
+| --- | --- | --- | --- |
+| Terminal result | Default-constructed, rejected at submission, or completed inline during submission | Returns the stored terminal `ErrorCode` (default `ErrorCode::EMPTY`) | No-op |
+| Pending request handle | Request queued for background completion (such as a `ReadPort` waiting for bytes) | Returns `ErrorCode::OK` | Requests generation-checked software cancellation on the target |
 
-Key rules:
+Usage notes:
 
-- `SubmitResult() == ErrorCode::OK` indicates an accepted submission (inline completion or queued), without implying that the request is still in flight.
-- Generations are 28-bit and skip `0` on wrap-around. Calling `Cancel()` on a stale ticket is a no-op; ticket reuse on the same target requires `2^28 - 1` advances, and stale handles must not span a full generation cycle.
-- The target object referenced by a live handle must outlive any `Cancel()` call.
-- Cancellation is a software request and does not imply immediate hardware DMA termination; a read port completes its handoff before returning to a synchronous waiter.
+- `SubmitResult() == ErrorCode::OK` means the submission was accepted (either completed inline or queued); it does not by itself mean the request is still pending.
+- Cancellation matches a 28-bit nonzero generation number on the target. Calling `Cancel()` after a request has finished is a no-op; the same target reuses a generation number only after `2^28 - 1` advances, so stale handles should not be retained across a full generation cycle.
+- The target port or service must still be alive when `Cancel()` is called.
+- `Cancel()` requests software cancellation; whether hardware DMA stops immediately depends on the driver, and a read port finishes its completion or cancel handoff before returning to a synchronous waiter.
 
 ### `OpInputs` and `Fixed<Op>`
 
@@ -80,20 +80,20 @@ struct Fixed : Op
 };
 ```
 
-- `OpInputs<Args...>` is a type-list tag used by operation objects to declare `SyncArgs` (mandatory parameters) and optional `SyncOpts` (optional argument allowlist), which `MakeSync` uses to deduce the synchronous call signature.
-- `Fixed<Op>` wraps facade operation members (such as `UART::Read` and `UART::Write`), deleting assignment to prevent accidental overwrite while keeping them copyable into adapters such as `MakeSync`.
+- `OpInputs<Args...>` declares mandatory `SyncArgs` and optional `SyncOpts` type lists on an operation object so `MakeSync` can deduce its synchronous call signature.
+- `Fixed<Op>` wraps operation members on a device (such as `UART::Read` and `UART::Write`), disabling assignment while keeping the handle copyable into `MakeSync`.
 
 ## 3. `MakeSync` Synchronous Wrappers
 
-`src/core/rw/make_sync.hpp` binds an asynchronous operation or port into a persistent synchronous callable (`Detail::SyncWrapper`) for task context only. Its call signature rejects `in_isr`.
+`src/core/rw/make_sync.hpp` wraps an asynchronous operation or port into a persistent synchronous callable for serial use in task context. Its call signature omits `in_isr`.
 
 ```mermaid
 flowchart LR
   A["Async op / ReadPort / WritePort"] --> B["MakeSync(...)"]
   B --> C{"Operation kind"}
-  C -->|"Generic async op / ReadPort"| D["SyncCore (cancel on timeout and await handoff)"]
-  C -->|"Ordered write (UARTWriteOp / WritePort)"| E["SyncOrderedCore (detach on timeout and drain)"]
-  C -->|"Custom CustomSyncCore"| F["Operation-provided sync core"]
+  C -->|"Cancellable op / ReadPort"| D["SyncCore (cancel on timeout and await handoff)"]
+  C -->|"Ordered write (UARTWriteOp / WritePort)"| E["SyncOrderedCore (return on timeout and drain in background)"]
+  C -->|"Custom sync core"| F["Operation-supplied sync implementation"]
 ```
 
 ### Factory Functions and Type Aliases
@@ -130,29 +130,29 @@ using SyncTimed =
     SyncTimedOf<typename Detail::MemberValueType<decltype(MemberPtr)>::Type>;
 ```
 
-- Overloads without a timeout use `InfiniteWait` (0 bytes of policy overhead, defaulting to `UINT32_MAX`); timed overloads use `FiniteWait` (+4 bytes) and accept `std::chrono::milliseconds` only, rejecting raw integers.
+- Overloads without a timeout wait indefinitely (`UINT32_MAX`, zero extra storage); timed overloads accept `std::chrono::milliseconds` and reject raw integers at compile time.
 - Negative timeouts or values `>= UINT32_MAX` ms return `ErrorCode::ARG_ERR` before submission; `0ms` is valid.
-- `WithTimeout(std::chrono::milliseconds ms, ...)` overrides the timeout budget for a single call without modifying the default policy.
-- Wrappers are non-copyable and non-movable.
+- `WithTimeout(std::chrono::milliseconds ms, ...)` overrides the timeout for a single call without changing the wrapper's default timeout.
+- Wrappers are neither copyable nor movable.
 
-### Internal Cores and Lifetime Rules
+### Timeout Behavior and Lifetime Constraints
 
-`SyncWrapper` selects its synchronization core from operation traits (16 bytes on ARM32 with pointer-sized `Semaphore` handles; larger when `Semaphore` embeds an RTOS control block such as ThreadX):
+`MakeSync` selects its synchronization core from the operation category (16 bytes on ARM32 platforms with pointer-sized `Semaphore` handles; larger when `Semaphore` embeds an RTOS control block):
 
 | Core | Applies to | Timeout behavior |
 | --- | --- | --- |
-| `SyncCore` | `ReadPort` / `UARTReadOp` and other cancellable operations | Calls `req.Cancel(CancelReason::TIMEOUT, false)` and waits for any claimed notification handoff so caller buffers are no longer accessed after return |
-| `SyncOrderedCore` | Ordered FIFO writes tagged with `IS_ORDERED_WRITE = true` (`WritePort` / `UARTWriteOp`) | Tracks `pending_count` in bits 1..31 and `waiting_bit` in bit 0 of `state_`. After returning `ErrorCode::TIMEOUT`, admitted requests finish detached and are drained by this core |
+| `SyncCore` | `ReadPort`, `UARTReadOp`, and other cancellable operations | Calls `req.Cancel(CancelReason::TIMEOUT, false)` and waits for the notification handoff to finish so the caller's buffer is not accessed after return |
+| `SyncOrderedCore` | `WritePort`, `UARTWriteOp`, and other ordered FIFO writes | Returns `ErrorCode::TIMEOUT`; queued writes continue transmitting in the background and their completion callbacks are drained by this wrapper |
 
-**Critical lifetime rules**:
+Follow these lifetime constraints when storing synchronous wrappers:
 
-- Call a `SyncWrapper` serially from task context only; never invoke it from an ISR or concurrently across threads.
-- When an operation can time out while underlying port or hardware work remains in flight, store the wrapper (and its internal `SyncCore` or `SyncOrderedCore` semaphore) in member or `static` storage whose lifetime covers all in-flight calls and any detached completions arriving after `TIMEOUT`. Constructing a timed `SyncOrderedCore` wrapper as a short-lived local variable lets a late completion callback touch a destroyed semaphore.
-- A wrapper may live as a local variable in a thread entry function only when its storage remains alive for the full lifetime of every submitted request (for example, an infinite-wait wrapper in a permanent thread loop).
+- Call a wrapper serially from a single task context; do not invoke it from an ISR or concurrently across threads.
+- Whenever an operation can time out while underlying queue or hardware work continues, keep the wrapper in class-member or `static` storage so it outlives every pending request and any late completion arriving after `TIMEOUT`. Creating a timed write wrapper as a short-lived stack variable and destroying it on timeout leaves the late completion callback pointing at a destroyed semaphore.
+- A wrapper may live on a thread function's stack only when that stack frame outlives every submitted request, such as an infinite-wait wrapper in a permanent worker loop.
 
 ## 4. Usage Examples
 
-### Persistent Member Sync Wrappers
+### Storing Sync Wrappers as Class Members
 
 ```cpp
 class DeviceLink
@@ -180,7 +180,7 @@ class DeviceLink
 };
 ```
 
-### Async Callback and Cancel Handle
+### Async Callback and Explicit Cancellation
 
 ```cpp
 auto on_read = LibXR::Callback<LibXR::ErrorCode>::Create(
@@ -194,12 +194,12 @@ auto on_read = LibXR::Callback<LibXR::ErrorCode>::Create(
 LibXR::AsyncRequest req = uart.Read(buffer, on_read);
 if (req.Ok())
 {
-  // Request generation-checked software cancellation when aborting early
+  // Request generation-checked software cancellation when stopping early
   req.Cancel(LibXR::CancelReason::ABORTED);
 }
 ```
 
 ## 5. Related Documentation
 
-- For port interfaces, see [IO Read/Write Abstraction](./core-rw.md).
-- For internal state machines, generation-checked cancellation, and timeout draining, see [I/O Completion Semantics and Port State Machines](../../adv_coding/core/rw_semantics.md) and [Timeout and Completion Handoff](../../adv_coding/driver/block_timeout_semantics.md).
+- For port read/write interfaces, see [IO Read/Write Abstraction](./core-rw.md).
+- For internal state machines, generation encoding, and timeout draining, see [I/O Completion Semantics and Port State Machines](../../adv_coding/core/rw_semantics.md) and [Timeout and Completion Handoff](../../adv_coding/driver/block_timeout_semantics.md).

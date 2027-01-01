@@ -8,16 +8,12 @@ sidebar_position: 12
 
 `Pipe`（`src/core/libxr_pipe.hpp`）把一个 `WritePort` 和一个 `ReadPort` 通过同一条 SPSC 字节队列连接成单向数据通道：写端分配队列并复制写入字节，读端借用同一队列直接读取，两端之间无需再次复制。适用于线程、任务或 ISR 与任务之间的数据转发和环回测试。
 
----
-
 ## 特性概览
 
 - 写端拥有一条 `buffer_size` 字节的 SPSC 队列，读端在构造时绑定并直接消费该队列。
 - 写端采用入队即完成模式（`queue_size == 0`），数据入队并通知读端后立即完成，无需等待读端消费全部数据；挂起的读请求会在写入调用内被满足并同步触发完成回调。
 - `WritePort::Stream` 追加的字节在 `Commit()` 前即可被读端读取，`Commit()` 负责通知挂起的读请求。
 - 两端分别通过 `Callback<ErrorCode>` 报告完成结果，需要阻塞等待时使用 [`MakeSync`](./core-op.md) 包装 `GetReadPort()` / `GetWritePort()`。
-
----
 
 ## 公共接口
 
@@ -42,8 +38,6 @@ class Pipe
 - `buffer_size`：共享队列容量（字节），必须大于 0，创建后不可更改。
 - `Pipe` 不直接提供 `Size()` 等方法，通过 `GetReadPort()` / `GetWritePort()` 使用端口接口。
 - 析构不取消挂起请求，也不释放队列存储；销毁前须确保相关请求、回调及持有写入权的 `Stream` 已结束。
-
----
 
 ## 使用方式
 

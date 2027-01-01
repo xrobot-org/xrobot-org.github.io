@@ -82,9 +82,9 @@ is a shared-load mode rather than a broadcast mode.
 
 ## 6. The practical difference between `FULL` and `DROP_OLD`
 
-The data in this section and in section 9 was measured with the benchmark functions `RunOverloadBenchmarks()`, `RunStandardBenchmarks()` and `RunLatencyBenchmarks()` in `test/middleware/test_linux_shm_topic.cpp` (formerly `test/automatic/middleware/message/topic/`) of the LibXR repository (the `linux_shm_bench` case of `libxr_test` runs only reduced versions of them). The measurements were taken on 2026-10-04 in the Docker container `ghcr.io/xrobot-org/docker-image-linux:main` (Ubuntu 24.04, g++ 13.3.0, Release build, 2 GB `/dev/shm`) on a WSL2 host (kernel 6.6.87.2, AMD Ryzen 7 8845H, 16 threads), with LibXR at dev commit a2f5f01. The tables show a single run; the values vary with the machine and its load.
+The data in this section and in section 9 was measured on 2026-10-04 at LibXR commit `a2f5f01` with `RunOverloadBenchmarks()`, `RunStandardBenchmarks()`, and `RunLatencyBenchmarks()` inside `ghcr.io/xrobot-org/docker-image-linux:main` (Ubuntu 24.04, g++ 13.3.0, Release build, 2 GB `/dev/shm`) on a WSL2 host (kernel 6.6.87.2, AMD Ryzen 7 8845H, 16 threads). Host-side functional and cross-process tests live in `test/middleware/test_linux_shm_topic.cpp`. The tables show a single run; values vary with the machine and its load.
 
-`bench_overload.cpp` makes the subscriber sleep 50 µs after each message it takes; the publisher publishes continuously and does not retry failures; the subscriber queue holds 8 entries (64 KiB payload) or 4 (1 MiB payload). Latency is the time from publication until the subscriber takes the data:
+`RunOverloadBenchmarks()` makes the subscriber sleep 50 µs after each message it takes; the publisher publishes continuously and does not retry failures; the subscriber queue holds 8 entries (64 KiB payload) or 4 (1 MiB payload). Latency is the time from publication until the subscriber takes the data:
 
 | Payload | Mode | Published | Received | Average latency | p50 | p99 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -115,14 +115,14 @@ publisher creates the topic and finds a segment left by a dead process, it recla
 
 ## 9. Latency under continuous publication and per-message acknowledgement
 
-`bench_standard.cpp` publishes continuously; `bench_latency.cpp` waits for the subscriber's acknowledgement after each message before publishing the next. Both measure the time from publication until the subscriber takes the data, but the numbers mean different things. Results for a 64-byte payload (88-byte frame) with only the header and the first and last payload bytes written (transport mode), in the environment of section 6:
+`RunStandardBenchmarks()` publishes continuously; `RunLatencyBenchmarks()` waits for the subscriber to acknowledge each message before sending the next. Both measure the time from publication until the subscriber takes the data, but the numbers mean different things. Results for a 64-byte payload (88-byte frame) with only the header and the first and last payload bytes written (transport mode), in the environment of section 6:
 
 | Benchmark | Messages | Average | p50 | p95 | p99 |
 | --- | --- | --- | --- | --- | --- |
-| `bench_standard` (continuous) | 100000 | 54.9 µs | 0.81 µs | 374 µs | 777 µs |
-| `bench_latency` (acknowledged) | 20000 | 47.1 µs | 33.6 µs | 104 µs | 293 µs |
+| `RunStandardBenchmarks` (continuous) | 100000 | 54.9 µs | 0.81 µs | 374 µs | 777 µs |
+| `RunLatencyBenchmarks` (acknowledged) | 20000 | 47.1 µs | 33.6 µs | 104 µs | 293 µs |
 
-Under continuous publication, the next message is usually already queued when the subscriber finishes the previous one, so taking it needs no wake-up and half of the samples take less than 1 µs; when publication outpaces consumption, messages pile up in the queue and the waiting time counts as latency, pushing p95 to hundreds of microseconds. The average therefore mostly reflects queueing and is not the delivery latency of a single message. With per-message acknowledgement, the subscriber waits on a futex every time, so latency includes wake-up and scheduling; the p50 of about 34 µs reflects how long one message takes from publication until it is taken. When comparing implementations or configurations, throughput comes from `bench_standard` and single-message latency from the percentiles of `bench_latency`.
+Under continuous publication, the next message is usually already queued when the subscriber finishes the previous one, so taking it needs no wake-up and half of the samples take less than 1 µs; when publication outpaces consumption, messages pile up in the queue and the waiting time counts as latency, pushing p95 to hundreds of microseconds. The average therefore mostly reflects queueing and is not the delivery latency of a single message. With per-message acknowledgement, the subscriber waits on a futex every time, so latency includes wake-up and scheduling; the p50 of about 34 µs reflects how long one message takes from publication until it is taken. When comparing implementations or configurations, throughput comes from the continuous benchmark and single-message latency from the percentiles of the acknowledged benchmark.
 
 ## 10. Handle and shared-layout lifetime
 

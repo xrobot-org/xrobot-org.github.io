@@ -42,7 +42,7 @@ virtual void OnDataOutComplete(bool in_isr, const Endpoint::Completion& completi
 virtual void OnDataInComplete(bool in_isr, const Endpoint::Completion& completion) = 0;
 ```
 
-回调由端点传输完成触发，并由 `CDCBase` 的静态 trampoline 检查端点指针非空（`data_out_ != nullptr` / `data_in_ != nullptr`）后分发。
+端点传输完成后，`CDCBase` 先检查对应端点仍处于绑定状态（`data_out_` / `data_in_` 非空），再调用这两个函数。
 
 ### `LibXR::USB::CDCUart`
 
@@ -231,7 +231,7 @@ struct SerialStateNotification
 `CDCBase::UnbindEndpoints(pool, in_isr)` 的关键行为：
 
 - 清零 `control_line_state_`
-- 依次解绑三个端点：先将端点成员指针置空（`Close` 期间交付的 `ABORTED` 完成回调见到空指针即直接返回），再关闭端点并归还给 `EndpointPool`
+- 依次解绑三个端点：先清空端点指针（`Close` 期间产生的 `ABORTED` 完成回调看到空指针后直接返回），再关闭端点并归还给 `EndpointPool`
 
 `CDCUart::UnbindEndpoints()` 在调用 `CDCBase::UnbindEndpoints()` 后，归还暂存的已接收 OUT 槽位（`ReleaseSlot`），并检查写端口队首请求：若队首请求已被部分消费（`IsPartiallyConsumed()`），以 `ErrorCode::FAILED` 结束该请求；尚未开始消费的排队写请求保留，待下次重连绑定后继续发送。
 

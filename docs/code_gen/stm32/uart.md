@@ -69,7 +69,7 @@ USB CDC，FS 设备（STM32F103 工程）：
   usb_fs.Start(false);
 ```
 
-`CDCUart` 用 EP1 收发数据、EP2 发送通知，后三个参数依次是 CDC 的接收 FIFO、发送 FIFO 和队列长度。OTG 与 FSDEV 设备分别包含拆分后的头文件 `stm32_usb_otg.hpp` 与 `stm32_usb_fsdev.hpp`；设备构造函数的最后一个参数使用 `STM32HardwareID().Data()`（`stm32_hardware_id.hpp`）把 STM32 芯片唯一 ID（12 字节）作为 USB 序列号。USB 设备协议栈见 [XRUSB 协议栈](/docs/xrusb)。
+`CDCUart` 用 EP1 收发数据、EP2 发送通知，后三个参数依次是 CDC 的接收 FIFO、发送 FIFO 和队列长度。OTG 与 FSDEV 设备分别包含 `stm32_usb_otg.hpp` 与 `stm32_usb_fsdev.hpp`；设备构造函数的最后一个参数使用 `STM32HardwareID().Data()`（`stm32_hardware_id.hpp`）把 STM32 芯片唯一 ID（12 字节）作为 USB 序列号。USB 设备协议栈见 [XRUSB 协议栈](/docs/xrusb)。
 
 ## 终端代码示例
 

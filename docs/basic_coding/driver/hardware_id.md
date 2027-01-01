@@ -6,7 +6,7 @@ sidebar_position: 15
 
 # HardwareID（硬件唯一标识）
 
-`LibXR::HardwareID` 是零堆分配、无虚表、固定容量的值类型基类，用于统一表示芯片或主机的硬件唯一标识符。
+`HardwareID` 保存芯片或主机的唯一标识（最多 16 字节，存放在对象内部）。
 
 ## 接口定义
 
@@ -30,22 +30,22 @@ class HardwareID {
 };
 ```
 
-- 对象内部以 4 字节对齐固定保存最多 `MAX_SIZE`（16 字节）数据，构造后只读且不持有外部指针，可安全按值拷贝或移动。
-- 传入空指针、零长度或超过 `MAX_SIZE` 的输入时，对象置为空状态（`Empty() == true`，`Data()` 返回 `{nullptr, 0U}`）。
-- `Data()` 返回的 `ConstRawData` 指向当前对象内部存储，仅在对象存活期间有效。
+- 内部缓冲区按 4 字节对齐，构造后只读，可以直接按值拷贝或移动；
+- 传入空指针、零长度或超过 `MAX_SIZE` 的输入时，对象置为空（`Empty() == true`，`Data()` 返回 `{nullptr, 0U}`）；
+- `Data()` 返回的 `ConstRawData` 指向对象内部存储，有效范围与该对象生命周期一致。
 
 ## 平台后端
 
-各平台后端均继承 `HardwareID`，并提供无参构造（读取当前设备 ID）与 `explicit <Class>(ConstRawData custom_id)` 构造（用于测试或注入）：
+各平台后端继承 `HardwareID`，并提供无参构造（读取当前设备 ID）和 `explicit <Class>(ConstRawData custom_id)` 构造（用于测试或注入）：
 
 | 平台 | 类名 | 头文件 | 数据来源与说明 |
 | --- | --- | --- | --- |
-| STM32 | `STM32HardwareID` | `driver/st/stm32_hardware_id.hpp` | 读取芯片 UID；在 STM32H5/C5/G5（`UID_BASE == 0x08FFF800` 且启用 `ICACHE`）上临时关中断并旁路 `ICACHE`，若被 TrustZone `GTZC` 锁定则安全置空；在 STM32H7R/S 上若已开 D-Cache 但未用 MPU 将 `0x08FFF000–0x08FFFFFF` 设为 Non-cacheable，同样安全置空 |
-| CH32 | `CH32HardwareID` | `driver/ch/ch32_hardware_id.hpp` | 在具备 `OB_BASE` 的器件上读取 96-bit `ESIG_UNIID`（自动适配 `CH32M030` 的 `0x1FFFF3A8` 与其余系列的 `0x1FFFF7E8`）；不具备 `OB_BASE` 时安全置空 |
+| STM32 | `STM32HardwareID` | `driver/st/stm32_hardware_id.hpp` | 读取芯片 UID；在 STM32H5/C5/G5（`UID_BASE == 0x08FFF800` 且启用 `ICACHE`）上临时关中断并旁路 `ICACHE`，被 TrustZone `GTZC` 锁定时置为空；在 STM32H7R/S 上已开 D-Cache 且未用 MPU 将 `0x08FFF000–0x08FFFFFF` 设为 Non-cacheable 时也置为空 |
+| CH32 | `CH32HardwareID` | `driver/ch/ch32_hardware_id.hpp` | 在具备 `OB_BASE` 的器件上读取 96-bit `ESIG_UNIID`（`CH32M030` 为 `0x1FFFF3A8`，其余系列为 `0x1FFFF7E8`）；无 `OB_BASE` 时置为空 |
 | ESP32 | `ESP32HardwareID` | `driver/esp/esp_hardware_id.hpp` | 读取 6 字节出厂 eFuse MAC（`ESP_MAC_EFUSE_FACTORY`）；须在 ESP-IDF 基础初始化完成后、非中断上下文中构造 |
 | HPMicro | `HPMHardwareID` | `driver/hpm/hpm_hardware_id.hpp` | 通过 `OTP_TABLE_UUID_OFFSET` 与 `otp_read_from_shadow()` 读取 128-bit OTP UUID |
-| MSPM0 | `MSPM0HardwareID` | `driver/mspm0/mspm0_hardware_id.hpp` | 读取每颗芯片唯一的 4 字节（32-bit）`TRACEID`；在存在 `FLASH_ERR_01` 的系列（如 `MSPM0G151x/G351x/G352x`）上若 `.TrimTable` 未缓存且运行于 `HSCLK` + `FLASHWAIT >= 2`，则安全置空且不修改全局 `MCLK` |
-| Linux | `LinuxHardwareID` | `driver/linux/linux_hardware_id.hpp` | 零堆读取 `/etc/machine-id`（缺失或无效时回退 `/var/lib/dbus/machine-id`），严格校验 32 位十六进制并解码为 16 字节；全零、`uninitialized` 或格式非法时安全置空；另提供静态方法 `ParseMachineIdHex(const char* text, size_t len, uint8_t out[16])` |
+| MSPM0 | `MSPM0HardwareID` | `driver/mspm0/mspm0_hardware_id.hpp` | 读取每颗芯片唯一的 4 字节（32-bit）`TRACEID`；在存在 `FLASH_ERR_01` 的系列（如 `MSPM0G151x/G351x/G352x`）上若 `.TrimTable` 未缓存且运行于 `HSCLK` + `FLASHWAIT >= 2`，置为空且保持 `MCLK` 不变 |
+| Linux | `LinuxHardwareID` | `driver/linux/linux_hardware_id.hpp` | 读取 `/etc/machine-id`（缺失或无效时回退 `/var/lib/dbus/machine-id`），按 32 位十六进制校验并解码为 16 字节；全零、`uninitialized` 或格式错误时置为空；另提供静态方法 `ParseMachineIdHex(const char* text, size_t len, uint8_t out[16])` |
 
 ## 使用示例
 

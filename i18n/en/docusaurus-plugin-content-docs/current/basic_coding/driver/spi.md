@@ -6,7 +6,7 @@ sidebar_position: 4
 
 # SPI (Serial Peripheral Interface)
 
-`LibXR::SPI` inherits from `LibXR::Bus` and provides a platform-independent physical SPI bus interface with device registration. When multiple peripherals share one SPI bus, each driver obtains an `SPIDevice` handle via `RegisterDevice()` during initialization so the bus serializes requests and manages chip-select (CS) automatically.
+`LibXR::SPI` inherits from `LibXR::Bus` and defines the physical SPI bus interface and device registration. When multiple peripherals share one SPI bus, each driver obtains an `SPIDevice` handle from `RegisterDevice()` during initialization so the bus serializes requests and manages chip-select (CS).
 
 ## Interface Overview
 
@@ -55,7 +55,7 @@ class SPI : public Bus {
   // Register a device handle on the shared bus during initialization
   SPIDevice RegisterDevice(GPIO* select = nullptr, bool select_level = false);
 
-  // Raw physical transfers (require caller ownership & idle bus; no automatic CS)
+  // Raw physical transfers (caller must own an idle bus; no automatic CS)
   virtual ErrorCode ReadAndWrite(RawData read_data, ConstRawData write_data,
                                  Callback callback, bool in_isr = false) = 0;
   virtual ErrorCode Read(RawData data, Callback callback, bool in_isr = false);
@@ -63,7 +63,7 @@ class SPI : public Bus {
   virtual ErrorCode Transfer(bool second, size_t size,
                              Callback callback, bool in_isr = false) = 0;
 
-  // Buffer overlap contract check
+  // Buffer overlap check
   static bool HasValidBufferOverlap(RawData read_data, ConstRawData write_data) noexcept;
 
   // Configuration and clock/prescaler helpers
@@ -79,7 +79,7 @@ class SPI : public Bus {
                           uint32_t target_min_bus_speed,
                           bool increase);
 
-  // Explicit shared buffer slot access
+  // Shared buffer access
   RawData GetRxBuffer(bool second = false);
   RawData GetTxBuffer(bool second = false);
 
@@ -88,26 +88,26 @@ class SPI : public Bus {
 };
 ```
 
-- `SPI::RegisterDevice(GPIO* select = nullptr, bool select_level = false)` registers a permanent device node during initialization and returns a lightweight `SPIDevice` handle. `select_level` sets the active CS level (active low by default).
-- `SPI::HasValidBufferOverlap(read_data, write_data)` validates full-duplex RX/TX buffer ranges: returns `true` when disjoint, empty, or sharing the exact same base address (`read_data.addr_ == write_data.addr_`), and `false` on partial overlap.
-- `SPI::Transfer(bool second, size_t size, Callback callback, bool in_isr = false)` uses an explicit shared slot (`second` is valid only with double buffering enabled). Slot addresses never rotate automatically.
+- `SPI::RegisterDevice(GPIO* select = nullptr, bool select_level = false)` registers a device node during initialization and returns an `SPIDevice` handle. `select_level` sets the active CS level (active low by default).
+- `SPI::HasValidBufferOverlap(read_data, write_data)` checks full-duplex RX/TX buffer ranges: it returns `true` when disjoint, empty, or sharing the same base address (`read_data.addr_ == write_data.addr_`), and `false` on partial overlap.
+- `SPI::Transfer(bool second, size_t size, Callback callback, bool in_isr = false)` uses the shared bus buffer (`second` applies when double buffering is enabled); the caller selects the buffer half explicitly.
 - `ValidateConfig()` returns `ErrorCode::SIZE_ERR` if double buffering is requested with odd-sized `rx_buffer_` or `tx_buffer_`.
 
 ### Device Handle (`SPIDevice`)
 
-Ordinary peripheral drivers submit requests through `SPIDevice` (derived from `BusDevice`) rather than calling the raw bus directly:
+Peripheral drivers normally submit requests through `SPIDevice` (derived from `BusDevice`):
 
 ```cpp
 class SPIDevice : public BusDevice {
  public:
   Fixed<Detail::BusLockOp> Lock;                  // Inherited from BusDevice: async exclusive lock
-  Fixed<Detail::SpiReadOp> Read;                  // Async read-only handle (auto CS)
-  Fixed<Detail::SpiWriteOp> Write;                // Async write-only handle (auto CS)
-  Fixed<Detail::SpiReadAndWriteOp> ReadAndWrite;  // Async full-duplex handle (auto CS)
-  Fixed<Detail::SpiTransferOp> Transfer;          // Async shared-slot handle (auto CS)
+  Fixed<Detail::SpiReadOp> Read;                  // Async read-only operation (auto CS)
+  Fixed<Detail::SpiWriteOp> Write;                // Async write-only operation (auto CS)
+  Fixed<Detail::SpiReadAndWriteOp> ReadAndWrite;  // Async full-duplex operation (auto CS)
+  Fixed<Detail::SpiTransferOp> Transfer;          // Shared-buffer async operation (auto CS)
 
-  ErrorCode Select(BusLock* lock);                // Assert and hold CS manually under lock
-  ErrorCode Deselect(BusLock* lock);              // Deassert manual CS and restore auto CS
+  ErrorCode Select(BusLock* lock);                // Manually assert and hold CS while locked
+  ErrorCode Deselect(BusLock* lock);              // Release manual CS and restore per-transfer auto CS
   SPI& GetBus() const;                            // Access underlying SPI bus reference
 };
 ```
@@ -120,27 +120,19 @@ Asynchronous call signatures:
 - `Transfer(bool second, size_t size, Callback<ErrorCode> cb = {}, BusLock* lock = nullptr, bool in_isr = false) -> AsyncRequest`
 - `Lock(Callback<ErrorCode, BusLock*> callback, bool in_isr = false) -> AsyncRequest`
 
-All handles can be adapted to synchronous calls with `MakeSync`; `MakeSync(dev.Lock, timeout)` returns a `BusLockGuard`.
+Each handle can be wrapped with `MakeSync` for synchronous calls, for example `MakeSync(dev.Read, std::chrono::milliseconds{100})`; keep the wrapper in a scope that outlives its calls. `MakeSync(dev.Lock, std::chrono::milliseconds{100})` returns a `BusLockGuard`.
 
 ### Exclusive Locking (`BusLock` and `BusLockGuard`)
 
 - `BusLock` represents exclusive ownership of the physical bus and can be passed across asynchronous callbacks. Call `Unlock(bool in_isr = false)` to release ownership, or `Migrate(const BusDevice& target)` to transfer ownership to an idle device on the same bus.
-- `BusLockGuard` is an RAII wrapper for synchronously acquired locks. Check `Error() == ErrorCode::OK`, borrow `BusLock*` via `GetLock()`, release early with `Unlock()`, or rely on destruction to release a still-owned lock.
-- While holding a lock, callers may use `Select(lock)` / `Deselect(lock)` to keep CS asserted across multiple transfers, or change bus configuration via `GetBus().SetConfig(...)` for heterogeneous slaves and restore it before unlocking. If `Unlock()` is called while manual CS is still asserted, CS remains active until all admitted locked transfers complete and is deasserted automatically before the bus returns to `FREE`.
+- `BusLockGuard` is an RAII wrapper for synchronously acquired locks. Check `Error() == ErrorCode::OK`, borrow `BusLock*` via `GetLock()`, release early with `Unlock()`, or let destruction release a still-owned lock.
+- While holding a lock, callers may use `Select(lock)` / `Deselect(lock)` to keep CS asserted across multiple transfers, or change bus configuration via `GetBus().SetConfig(...)` for heterogeneous slaves and restore it before unlocking. If `Unlock()` is called while manual CS is active, CS stays asserted until admitted locked transfers finish and is released before the bus returns to idle.
 
 ## Behavior
 
-- **Shared bus scheduling**: Each registered device has one request slot. Distinct devices may submit concurrently to the same `SPI` bus and are serialized by `Bus::Service()`. Submitting to a busy device slot returns `ErrorCode::BUSY`.
-- **Zero-copy borrowing**: `SPIDevice` `Read`, `Write`, and `ReadAndWrite` borrow caller-provided buffers directly through physical completion. With an empty callback, admission only means the request was accepted; callers must keep buffers valid and unmodified until completion. `Transfer` uses the shared bus slots.
-- **Buffer overlap contract**: Full-duplex `ReadAndWrite` forbids partial overlap between RX and TX buffers, allowing only disjoint ranges or exact same-address in-place transfers (`rx.addr_ == tx.addr_`).
-- **Raw interface contract**: Direct calls to `SPI::Read`, `SPI::Write`, `SPI::ReadAndWrite`, and `SPI::Transfer` require caller-owned, idle hardware with no ownership checks and no automatic CS. Non-`OK` returns reject without callback; `OK` invokes the callback exactly once (possibly inline before return).
-- **Callback context rule**: Normal transfer completions and `Lock` grant callbacks execute inside `Bus::Service()`'s serialized context. They must not perform synchronous waits (e.g., `MakeSync`-wrapped calls) on the same bus, which would self-deadlock or block until `TIMEOUT`.
-- **DMA threshold**: STM32, CH32, ESP32, and MSPM0 backends default to `dma_enable_min_size = 3`. Transfers larger than the threshold use async DMA when available; shorter transfers poll inline.
-
-## Feature Summary
-
-- `Bus`-based multi-device serialization and automatic chip-select control;
-- `SPIDevice` operations: `Read`, `Write`, `ReadAndWrite`, `Transfer`, `Lock`, `Select`, and `Deselect`;
-- Explicit buffer overlap contract via `SPI::HasValidBufferOverlap()`;
-- `BusLock` / `BusLockGuard` for multi-transfer CS hold and heterogeneous slave reconfiguration;
-- Clock polarity, phase, prescaler calculation, and explicit double-buffer slot access.
+- Each registered device has one request slot. Distinct devices may submit concurrently to the same `SPI` bus and are serialized by `Bus::Service()`. Submitting to an occupied device slot returns `ErrorCode::BUSY`.
+- `SPIDevice` `Read`, `Write`, and `ReadAndWrite` borrow caller-provided buffers directly until physical completion. With an empty callback, success on submission only means the request was accepted; callers must keep buffers valid and unmodified until completion. `Transfer` uses the shared bus buffer.
+- `ReadAndWrite` requires RX and TX buffers to be disjoint or use the exact same base address (`rx.addr_ == tx.addr_`). Callers can check ranges with `SPI::HasValidBufferOverlap()`.
+- Direct calls to `SPI::Read`, `SPI::Write`, `SPI::ReadAndWrite`, and `SPI::Transfer` require the caller to own an idle bus; they perform no ownership checks and no automatic CS control. Non-`OK` returns reject without callback; `OK` invokes the callback once (possibly inline before return).
+- Normal transfer completions and `Lock` grant callbacks execute inside `Bus::Service()`'s serialized context. Calling synchronous waits (such as `MakeSync`-wrapped calls) on the same bus from these callbacks causes self-deadlock or waits until `TIMEOUT`.
+- STM32, CH32, ESP32, and MSPM0 backends default to `dma_enable_min_size = 3`. Transfers larger than the threshold use async DMA when available; shorter transfers poll inline.

@@ -329,7 +329,7 @@ set(LIBXR_OPT_RELEASE "")
 - `# User Code Begin CompileOptions` / `# User Code End CompileOptions`：位于 `add_subdirectory(LibXR)` 之前，用于自定义编译选项；
 - `# User Code Begin ApplicationSettings` / `# User Code End ApplicationSettings`：位于文件末尾，用于自定义应用目标的链接或编译设置。
 
-文件的其余部分（LibXR、应用目标、库的优化级别和构建产物）由生成器维护。`libxr stm32 cmake` 和 `libxr stm32 setup` 改写文件时保留 “Project settings” 块和两个 User Code 区域的内容，只按工程校正 `LIBXR_SYSTEM` 和 `XROBOT_MODULES_DIR`，并以默认值补上缺少的设置；其余部分重新生成。注意：不支持使用旧版 `libxr` 6.0.1 处理 6.0.2 生成的新格式 `LibXR.CMake`（第一行格式哨兵已更新）。
+文件的其余部分（LibXR、应用目标、库的优化级别和构建产物）由生成器维护。`libxr stm32 cmake` 和 `libxr stm32 setup` 改写文件时保留 “Project settings” 块和两个 User Code 区域的内容，只按工程校正 `LIBXR_SYSTEM` 和 `XROBOT_MODULES_DIR`，并以默认值补上缺少的设置；其余部分重新生成。新格式 `LibXR.CMake` 更新了第一行的格式标记，需使用 `libxr` 6.0.2 及以上版本处理。
 
 `libxr stm32 cmake` 和 `libxr stm32 setup` 同时调整工程中的链接脚本（`stm32_linker_script.py`）：在 Flash 中紧跟 `.fini_array` 之后插入 `.got` 输出段（`*(.got .got.*)`），避免 ST Arm Clang + picolibc 下 `ld.lld` 将线程局部 `errno` 所需的 GOT 条目放入 RAM 而导致 `.bin` 镜像体积异常或报 `".got is not contiguous with other relro sections"`。
 

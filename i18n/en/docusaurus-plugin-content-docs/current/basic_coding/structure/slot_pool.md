@@ -44,7 +44,7 @@ class SlotPool
 
 - `Acquire()`, `Publish()`, `Take()` and `Release()` are the low-level interface; data is written and read in place through `At()`, fitting the pattern of writing in the slot, sending from the slot, and releasing after the send completes;
 - `Put()`/`Get()` are the convenience interface and complete an enqueue or dequeue in one call; they require `T` to be trivially copyable;
-- `SlotPool<T>` requires a trivially copyable, implicit-lifetime payload `T` and never runs constructors or destructors;
+- `SlotPool<T>` manages raw byte storage directly without running constructors or destructors, so `T` must be trivially copyable;
 - using only `Acquire()`/`Release()`, the pool serves as a fixed-capacity allocator, and abandoning a slot that was acquired but not published is also valid.
 
 ## Concurrency constraints

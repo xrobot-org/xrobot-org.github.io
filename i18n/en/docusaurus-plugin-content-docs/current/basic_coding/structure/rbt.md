@@ -13,7 +13,7 @@ sidebar_position: 8
 - Self-balancing binary search tree with O(log n) insertion/deletion complexity
 - Supports generic Key and Value types
 - Provides templated node class `Node<Data>` and base class `BaseNode`; node storage is caller-owned with zero heap allocation
-- No internal locking: zero lock overhead in single-owner contexts; when sharing one tree across threads or task/ISR contexts, callers must synchronize access externally (e.g., outer mutex, single-owner context, or IRQ guard)
+- No internal locking: when sharing one tree across threads or task/ISR contexts, callers must serialize access externally (e.g., outer mutex, single-owner context, or IRQ guard)
 - Supports traversal and in-order iteration
 - Internally uses classic red-black tree rotations and color fix-up mechanisms
 
@@ -97,7 +97,7 @@ tree.Insert(n1, 42);
 ## Notes
 
 - `RBTree` has no internal locking or atomic synchronization and is not thread-safe by itself. When sharing one instance across threads or task/ISR contexts, callers must serialize all reads, writes, and traversals externally (e.g., outer mutex, IRQ guard, or single-owner context).
-- Nodes are created and owned by the caller; node lifetime is caller-managed and the tree does not manage node memory.
+- Nodes are created and owned by the caller, who manages their storage lifetime across insertion and removal.
 - Node type must be known and fixed before usage. `Search` checks node data size when `LIBXR_DEBUG_BUILD` is enabled; `Foreach` and `ForeachDisc` do not.
 
 ## Application Scenarios

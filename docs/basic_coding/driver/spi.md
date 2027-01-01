@@ -6,7 +6,7 @@ sidebar_position: 4
 
 # SPI（串行外设接口）
 
-`LibXR::SPI` 继承自 `LibXR::Bus`，提供平台无关的 SPI 物理总线接口与设备注册机制。多设备共享同一条物理 SPI 总线时，初始化期通过 `RegisterDevice()` 获取 `SPIDevice` 句柄提交事务，由总线统一串行调度并管理片选（CS）。
+`LibXR::SPI` 继承自 `LibXR::Bus`，定义 SPI 物理总线接口和设备注册机制。多设备共享同一条 SPI 总线时，初始化阶段通过 `RegisterDevice()` 获取 `SPIDevice` 句柄提交事务，由总线串行调度并管理片选（CS）。
 
 ## 接口概览
 
@@ -52,10 +52,10 @@ class SPI : public Bus {
 
   SPI(RawData rx_buffer, RawData tx_buffer);
 
-  // 初始化期注册共享总线上的设备句柄
+  // 初始化阶段注册共享总线上的设备句柄
   SPIDevice RegisterDevice(GPIO* select = nullptr, bool select_level = false);
 
-  // 原始物理传输（要求调用方已独占且总线空闲，不自动控制 CS）
+  // 原始物理传输（调用方须已独占总线且总线空闲，不自动控制 CS）
   virtual ErrorCode ReadAndWrite(RawData read_data, ConstRawData write_data,
                                  Callback callback, bool in_isr = false) = 0;
   virtual ErrorCode Read(RawData data, Callback callback, bool in_isr = false);
@@ -63,10 +63,10 @@ class SPI : public Bus {
   virtual ErrorCode Transfer(bool second, size_t size,
                              Callback callback, bool in_isr = false) = 0;
 
-  // 缓冲区重叠契约检查
+  // 缓冲区重叠检查
   static bool HasValidBufferOverlap(RawData read_data, ConstRawData write_data) noexcept;
 
-  // 配置与速率/分频能力
+  // 配置与速率、分频辅助方法
   virtual ErrorCode SetConfig(Configuration config) = 0;
   inline Configuration& GetConfig();
   inline bool IsDoubleBuffer() const;
@@ -79,7 +79,7 @@ class SPI : public Bus {
                           uint32_t target_min_bus_speed,
                           bool increase);
 
-  // 显式共享槽访问
+  // 共享缓冲区访问
   RawData GetRxBuffer(bool second = false);
   RawData GetTxBuffer(bool second = false);
 
@@ -88,26 +88,26 @@ class SPI : public Bus {
 };
 ```
 
-- `SPI::RegisterDevice(GPIO* select = nullptr, bool select_level = false)` 在初始化期向总线注册永久设备节点，返回轻量句柄 `SPIDevice`。`select_level` 为片选有效电平（默认低电平 `false`）。
-- `SPI::HasValidBufferOverlap(read_data, write_data)` 检查全双工 RX/TX 缓冲区间：不相交、任一为空或 `read_data.addr_ == write_data.addr_`（同址原地传输）时返回 `true`；存在部分重叠时返回 `false`。
-- `SPI::Transfer(bool second, size_t size, Callback callback, bool in_isr = false)` 直接使用显式共享槽（`second` 仅在双缓冲开启时有效），槽地址不会自动轮换。
+- `SPI::RegisterDevice(GPIO* select = nullptr, bool select_level = false)` 在初始化阶段向总线注册设备节点并返回 `SPIDevice` 句柄。`select_level` 为片选有效电平，默认低电平（`false`）。
+- `SPI::HasValidBufferOverlap(read_data, write_data)` 检查全双工 RX/TX 缓冲区范围：不相交、任一为空或 `read_data.addr_ == write_data.addr_`（同址原地传输）时返回 `true`；存在部分重叠时返回 `false`。
+- `SPI::Transfer(bool second, size_t size, Callback callback, bool in_isr = false)` 直接使用共享缓冲区（`second` 在双缓冲开启时生效），缓冲区地址由调用方通过参数指定。
 - `ValidateConfig()` 在双缓冲模式下检查 `rx_buffer_` 与 `tx_buffer_` 长度是否为偶数，奇数长度返回 `ErrorCode::SIZE_ERR`。
 
 ### 设备句柄（`SPIDevice`）
 
-普通外设驱动通过 `SPIDevice`（继承 `BusDevice`）提交请求，避免直接操作物理总线：
+外设驱动通常通过 `SPIDevice`（继承 `BusDevice`）提交事务：
 
 ```cpp
 class SPIDevice : public BusDevice {
  public:
   Fixed<Detail::BusLockOp> Lock;                  // 继承自 BusDevice：异步申请独占锁
-  Fixed<Detail::SpiReadOp> Read;                  // 只读异步操作句柄（自动 CS）
-  Fixed<Detail::SpiWriteOp> Write;                // 只写异步操作句柄（自动 CS）
-  Fixed<Detail::SpiReadAndWriteOp> ReadAndWrite;  // 全双工异步操作句柄（自动 CS）
-  Fixed<Detail::SpiTransferOp> Transfer;          // 共享槽异步操作句柄（自动 CS）
+  Fixed<Detail::SpiReadOp> Read;                  // 只读异步操作（自动 CS）
+  Fixed<Detail::SpiWriteOp> Write;                // 只写异步操作（自动 CS）
+  Fixed<Detail::SpiReadAndWriteOp> ReadAndWrite;  // 全双工异步操作（自动 CS）
+  Fixed<Detail::SpiTransferOp> Transfer;          // 共享缓冲区异步操作（自动 CS）
 
-  ErrorCode Select(BusLock* lock);                // 持锁手动断言并保持 CS
-  ErrorCode Deselect(BusLock* lock);              // 持锁撤销手动 CS 并恢复自动 CS
+  ErrorCode Select(BusLock* lock);                // 持锁期间手动拉选片选并保持
+  ErrorCode Deselect(BusLock* lock);              // 释放手动片选，恢复按次自动控制
   SPI& GetBus() const;                            // 获取底层 SPI 总线引用
 };
 ```
@@ -120,27 +120,19 @@ class SPIDevice : public BusDevice {
 - `Transfer(bool second, size_t size, Callback<ErrorCode> cb = {}, BusLock* lock = nullptr, bool in_isr = false) -> AsyncRequest`
 - `Lock(Callback<ErrorCode, BusLock*> callback, bool in_isr = false) -> AsyncRequest`
 
-以上句柄均可经 `MakeSync` 包装为同步调用；其中 `MakeSync(dev.Lock, timeout)` 返回 `BusLockGuard`。
+上述句柄均可通过 `MakeSync` 包装为同步调用，例如 `MakeSync(dev.Read, std::chrono::milliseconds{100})`；包装对象需保存在调用期间有效的作用域中。`MakeSync(dev.Lock, std::chrono::milliseconds{100})` 返回 `BusLockGuard`。
 
 ### 独占锁（`BusLock` 与 `BusLockGuard`）
 
-- `BusLock` 表示对物理总线的独占权限，可跨异步回调传递。调用 `Unlock(bool in_isr = false)` 释放权限，或调用 `Migrate(const BusDevice& target)` 将权限迁移到同总线的其他空闲设备。
-- `BusLockGuard` 是同步锁的 RAII 包装。通过 `Error() == ErrorCode::OK` 判断加锁成功，`GetLock()` 借用 `BusLock*`，调用 `Unlock()` 可提前释放，析构时自动释放仍持有的锁。
-- 持锁期间可调用 `Select(lock)` / `Deselect(lock)` 维持多笔事务的片选状态，或在异构从设备间调用 `GetBus().SetConfig(...)` 并在释放锁前恢复。若未调用 `Deselect(lock)` 直接 `Unlock()`，解锁流程会在所有已接纳的持锁事务结束后自动撤销片选。
+- `BusLock` 表示对物理总线的独占权限，可跨异步回调传递。调用 `Unlock(bool in_isr = false)` 释放权限，或调用 `Migrate(const BusDevice& target)` 将权限迁移到同一总线的其他空闲设备。
+- `BusLockGuard` 是同步锁的 RAII 包装。通过 `Error() == ErrorCode::OK` 判断加锁是否成功，`GetLock()` 借用 `BusLock*`，`Unlock()` 可提前释放，析构时释放仍持有的锁。
+- 持锁期间可调用 `Select(lock)` / `Deselect(lock)` 在多笔事务间保持片选，或在异构从设备间调用 `GetBus().SetConfig(...)` 并在释放锁前恢复。若未调用 `Deselect(lock)` 直接 `Unlock()`，解锁流程会在已接纳的持锁事务结束后自动释放片选。
 
 ## 行为
 
-- **共享总线调度**：每个注册设备拥有一个单槽请求位，不同设备可并发向同一 `SPI` 总线提交事务，由 `Bus::Service()` 串行推进。同一设备槽位未空时再次提交返回 `ErrorCode::BUSY`。
-- **零拷贝借用**：`SPIDevice` 的 `Read` / `Write` / `ReadAndWrite` 直接借用调用方缓冲区直至物理事务结束；传入空回调时返回成功仅代表请求已接纳，调用方仍须保证缓冲区在传输完成前存活且不被修改。`Transfer` 使用总线共享槽。
-- **缓冲区重叠限制**：`ReadAndWrite` 禁止 RX 与 TX 缓冲存在部分重叠，仅允许不相交或 `rx.addr_ == tx.addr_` 同址原地传输（可通过 `SPI::HasValidBufferOverlap()` 校验）。
-- **原始接口约束**：直接调用 `SPI::Read`、`SPI::Write`、`SPI::ReadAndWrite`、`SPI::Transfer` 要求调用方已独占且总线空闲，不做所有权检查且不自动控制 CS。返回非 `OK` 时不接纳且不触发回调；返回 `OK` 时恰好触发一次回调（可能在返回前内联触发）。
-- **回调上下文限制**：正常事务完成回调和 `Lock` 授锁回调都在 `Bus::Service()` 的串行上下文中执行，不可在回调内对同一总线发起同步等待（如 `MakeSync` 包装调用），以免触发自死锁或等待至 `TIMEOUT`。
-- **DMA 阈值**：STM32、CH32、ESP32、MSPM0 后端默认 `dma_enable_min_size = 3`；长度大于阈值且 DMA 可用时走异步 DMA，其余短帧走轮询。
-
-## 特性总结
-
-- 基于 `Bus` 的多设备串行调度与片选管理；
-- `SPIDevice` 提供 `Read`、`Write`、`ReadAndWrite`、`Transfer`、`Lock`、`Select`、`Deselect` 统一接口；
-- 明确 `SPI::HasValidBufferOverlap()` 缓冲区重叠契约；
-- 提供 `BusLock` / `BusLockGuard` 支持跨事务片选保持与异构从设备配置切换；
-- 支持时钟极性、相位、分频计算及显式双缓冲槽管理。
+- 每个注册设备有一个请求槽位。不同设备可以并发向同一 `SPI` 总线提交事务，由 `Bus::Service()` 串行推进；同一设备槽位未空时再次提交返回 `ErrorCode::BUSY`。
+- `SPIDevice` 的 `Read` / `Write` / `ReadAndWrite` 直接借用调用方缓冲区直至物理事务结束。传入空回调时返回成功仅表示请求已接纳，调用方需保持缓冲区在传输完成前有效且不被修改。`Transfer` 使用总线共享缓冲区。
+- `ReadAndWrite` 要求 RX 与 TX 缓冲区不相交，或满足 `rx.addr_ == tx.addr_` 同址原地传输；提交前可用 `SPI::HasValidBufferOverlap()` 校验。
+- 直接调用 `SPI::Read`、`SPI::Write`、`SPI::ReadAndWrite` 或 `SPI::Transfer` 前，调用方须已独占总线且总线空闲；这些接口不做所有权检查，也不自动控制 CS。返回非 `OK` 时不接纳且不触发回调；返回 `OK` 时触发一次回调（可能在返回前内联触发）。
+- 正常事务完成回调和 `Lock` 授锁回调均在 `Bus::Service()` 的串行上下文中执行。在这些回调内对同一总线发起同步等待（如 `MakeSync` 包装调用）会导致自死锁或等待至 `TIMEOUT`。
+- STM32、CH32、ESP32、MSPM0 后端默认 `dma_enable_min_size = 3`；长度大于阈值且 DMA 可用时走异步 DMA，其余短帧走轮询。

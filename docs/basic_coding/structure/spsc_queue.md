@@ -29,7 +29,7 @@ queue.Pop(value);
 
 - 模板层只是把 `T` 映射成固定大小字节 payload；
 - 底层复用 `SPSCQueueBase`；
-- 队列内部不管理 `T` 的复杂生命周期；
+- 按字节搬运元素，不调用构造或析构函数；
 - 支持 `Push/Pop/Peek` 与批量操作；
 - 支持 `PushWithWriter()` / `PopWithReader()` 这类回调式批量读写接口。
 

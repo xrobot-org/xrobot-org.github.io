@@ -40,7 +40,7 @@ class NetworkInterface
 };
 ```
 
-The interface describes common network state only. Activation, DHCP, reconnection, and underlying device lifetime are handled by each backend.
+The interface describes common network state. Activation, DHCP, reconnection, and underlying device lifetime are handled by each backend.
 
 ## WifiClient
 
@@ -71,8 +71,5 @@ Enterprise authentication and static IP configs are attached via pointers on `Co
 
 ## Platform Backends
 
-- `ESP32WifiClient` (`driver/esp/esp_wifi_client.hpp`): derives from `WifiClient` and is compiled only when one of the following ESP-IDF configuration macros is enabled:
-  - `CONFIG_ESP_WIFI_ENABLED`
-  - `CONFIG_ESP_HOST_WIFI_ENABLED`
-  - `CONFIG_ESP_WIFI_REMOTE_ENABLED`
-- Because the ESP-IDF STA and default `netif` are global singletons, keep at most one active `ESP32WifiClient` instance per process and do not call blocking control methods (`Enable`, `Disable`, `Connect`, `Disconnect`, `Scan`) from inside an ESP-IDF default `esp_event` loop callback.
+- `ESP32WifiClient` (`driver/esp/esp_wifi_client.hpp`) derives from `WifiClient` and compiles when `CONFIG_ESP_WIFI_ENABLED`, `CONFIG_ESP_HOST_WIFI_ENABLED`, or `CONFIG_ESP_WIFI_REMOTE_ENABLED` is enabled.
+- Because the ESP-IDF STA and default `netif` are global singletons, keep at most one active `ESP32WifiClient` instance per process and avoid calling blocking control methods (`Enable`, `Disable`, `Connect`, `Disconnect`, `Scan`) inside an ESP-IDF default `esp_event` loop callback.

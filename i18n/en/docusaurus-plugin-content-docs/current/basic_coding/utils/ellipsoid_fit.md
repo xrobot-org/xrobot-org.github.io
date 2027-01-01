@@ -12,7 +12,7 @@ sidebar_position: 9
 a y² + b z² + c x + d y + e z + f = -x²
 ```
 
-It accumulates the normal equations without storing individual samples, which fits calibration tasks such as still-sample accelerometer calibration or rotating magnetometer calibration. Choosing which samples to feed and interpreting the result are left to the caller.
+It accumulates the normal equations without storing individual samples, which fits tasks such as still-sample accelerometer calibration or rotating magnetometer calibration. Sample selection and result interpretation are left to the caller.
 
 ## Template Parameter and Header
 
@@ -23,7 +23,7 @@ template <typename Scalar = DefaultScalar>
 class EllipsoidFit;
 ```
 
-- `Scalar` must be a floating-point type (`static_assert(std::is_floating_point_v<Scalar>)`), defaulting to `LIBXR_DEFAULT_SCALAR`.
+`Scalar` must be a floating-point type (`static_assert(std::is_floating_point_v<Scalar>)`), defaulting to `LIBXR_DEFAULT_SCALAR`.
 
 ## Result Structure
 
@@ -41,12 +41,12 @@ struct Result
 ## Common APIs
 
 ```cpp
-void Reset();                         // Clear accumulated samples and state
+void Reset();                           // Clear accumulated samples and state
 bool Add(Scalar x, Scalar y, Scalar z); // Accumulate one sample
-uint32_t Count() const;               // Number of accumulated samples
-const Scalar* Min() const;            // Per-axis minimum (0 with no samples)
-const Scalar* Max() const;            // Per-axis maximum (0 with no samples)
-bool Solve(Result* out) const;        // Solve without modifying accumulated state
+uint32_t Count() const;                 // Number of accumulated samples
+const Scalar* Min() const;              // Per-axis minimum (0 with no samples)
+const Scalar* Max() const;              // Per-axis maximum (0 with no samples)
+bool Solve(Result* out) const;          // Solve without modifying accumulated state
 ```
 
 - `Add()` returns `true` when the sample is accepted and accumulated. It skips the sample without modifying state and returns `false` if any component is non-finite, if shifted terms or accumulated sums overflow, or once `Count()` reaches `UINT32_MAX`.
@@ -54,14 +54,16 @@ bool Solve(Result* out) const;        // Solve without modifying accumulated sta
 
 ## Numerical Requirements and Degeneracy Guards
 
-- **Compiler flag requirement**: Sums use `Scalar` Kahan compensated summation, which relies on IEEE-754 non-associative floating-point arithmetic. Do **not** compile with `-ffast-math`, as it defeats the compensation terms.
-- **Sample count and coordinate span**: With Kahan compensation, `float` remains accurate up to roughly `1e5` samples. To avoid quartic overflow (`N * span^4 < FLT_MAX`), keep coordinate spans well below `1e8` for `float` and well below `1e75` for `double`.
-- **First sample and outliers**: The first accepted sample anchors the internal shift origin, and per-axis min/max bounds expand monotonically. Filter transient glitches and outliers before calling `Add()`.
-- **Degeneracy checks**: `Solve()` returns `false` for:
-  - `out == nullptr` or fewer than 6 samples;
-  - non-positive/non-finite maximum half-span, or min/max axis-span ratio not greater than `1e-3`;
-  - non-positive/non-finite diagonal entries during equilibration, or a non-finite/small pivot during Gaussian elimination with partial pivoting (`1e-5` for `float`, `1e-10` for `double`);
-  - solved quadratic coefficients `a <= 0` or `b <= 0`, non-positive squared radius, non-finite results, or any semi-axis smaller than `std::numeric_limits<Scalar>::min()`.
+Sums use `Scalar` Kahan compensated summation, which relies on IEEE-754 non-associative floating-point arithmetic, so do not compile with `-ffast-math`. Under this requirement, `float` remains stable up to roughly `1e5` samples. To avoid quartic overflow (`N * span^4 < FLT_MAX`), keep coordinate spans well below `1e8` for `float` and well below `1e75` for `double`.
+
+The first accepted sample anchors the internal shift origin, and per-axis min/max bounds expand only as new extrema arrive. Filter transient glitches and outliers before calling `Add()`.
+
+`Solve()` returns `false` when any of the following holds:
+
+- `out == nullptr` or fewer than 6 samples;
+- non-positive or non-finite maximum half-span, or min/max axis-span ratio not greater than `1e-3`;
+- non-positive or non-finite diagonal entries during equilibration, or a non-finite or small pivot during Gaussian elimination with partial pivoting (`1e-5` for `float`, `1e-10` for `double`);
+- solved quadratic coefficients `a <= 0` or `b <= 0`, non-positive squared radius, non-finite results, or any semi-axis smaller than `std::numeric_limits<Scalar>::min()`.
 
 ## Example
 

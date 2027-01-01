@@ -123,11 +123,11 @@ The generated header follows LibXR's `.clang-format` (Google based, column limit
 
 When `settings.stoppable: true` is set in a configuration, `XRobotMain` supports graceful shutdown and destroys Module instances in reverse construction order:
 
-- **Entry call and arity check**: The entry source calls `XROBOT_MAIN(running)`, where `running` is a mutable `std::atomic<bool>` (`XRobotMain` takes `std::atomic<bool>&`). The generator statically checks the argument count of `XROBOT_MAIN` calls in the entry source: `stoppable: false` requires 0 arguments, `stoppable: true` requires 1 argument (when `#if` conditional branches are present, at least one branch matching is accepted).
-- **Signature and headers**: `XRobotMain` omits `[[noreturn]]` and includes `<atomic>`, `<cstdint>` (when there are instances or `monitor_sleep_ms > 20`), and `<new>` (when there are instances) as needed.
-- **Construction and reverse destruction**: Each instance is placed in `alignas(T) static uint8_t xr_storage_<id>[sizeof(T)];` via placement `::new` and bound with `auto& <id> = *std::launder(reinterpret_cast<T*>(xr_storage_<id>));`. After the loop exits, instances are destroyed in **reverse construction order** via `std::destroy_at(std::addressof(<id>));`.
-- **Parameter temporaries**: Parameter temporaries (`const <Type> xr_<id>_<param>`) use automatic storage duration instead of `static const`, so re-entering `XRobotMain` re-evaluates them.
-- **Sliced sleep**: The monitor loop runs while `running.load(std::memory_order_acquire)` holds. When `monitor_sleep_ms > 20`, sleep is sliced into chunks of at most 20 ms (rechecking `running` between chunks) so exit stays responsive; when `<= 20` ms, it sleeps directly after checking `running`.
+- The entry source calls `XROBOT_MAIN(running)`, where `running` is a mutable `std::atomic<bool>` (`XRobotMain` takes `std::atomic<bool>&`). The generator statically checks the argument count of `XROBOT_MAIN` calls in the entry source: `stoppable: false` requires 0 arguments, and `stoppable: true` requires 1 argument (with `#if` conditional branches, at least one matching branch is accepted).
+- `XRobotMain` omits `[[noreturn]]` and includes `<atomic>`, `<cstdint>` (when there are instances or `monitor_sleep_ms > 20`), and `<new>` (when there are instances) as needed.
+- Each instance is placed in `alignas(T) static uint8_t xr_storage_<id>[sizeof(T)];` via placement `::new` and bound with `auto& <id> = *std::launder(reinterpret_cast<T*>(xr_storage_<id>));`. After the loop exits, instances are destroyed in reverse construction order via `std::destroy_at(std::addressof(<id>));`.
+- Parameter temporaries (`const <Type> xr_<id>_<param>`) use automatic storage duration, so re-entering `XRobotMain` re-evaluates them.
+- The monitor loop runs while `running.load(std::memory_order_acquire)` holds. When `monitor_sleep_ms > 20`, sleep is sliced into chunks of at most 20 ms (rechecking `running` between chunks) so exit stays responsive; when `<= 20` ms, it sleeps directly after checking `running`.
 
 ```cpp
 // Entry source example (settings.stoppable: true)

@@ -13,7 +13,7 @@ alpha = dt / (tau + dt)
 state += alpha * (x - state)
 ```
 
-The first sample becomes the initial state directly, so callers do not need to track initialization. Besides scalar types, it also supports vector types with a nested `Scalar` type and `setZero()` (such as Eigen vectors).
+The first `Update()` call uses the input value directly as the initial state. Besides scalar types, it also supports vector types with a nested `Scalar` type and `setZero()` (such as Eigen vectors).
 
 ## Template Parameters and Header
 
@@ -25,7 +25,7 @@ template <typename T = DefaultScalar,
 class LPFilter;
 ```
 
-- `T`: filtered value type such as `float`, `double`, or an Eigen vector; defaults to `LIBXR_DEFAULT_SCALAR`;
+- `T`: filtered value type such as `float`, `double`, or an Eigen vector; defaults to `LIBXR_DEFAULT_SCALAR`.
 - `Scalar`: coefficient and time-constant type; defaults to `T` for scalars and `T::Scalar` for types that define it.
 
 ## Parameters and Construction
@@ -44,16 +44,16 @@ Construction asserts that `param.time_constant` is finite and positive.
 ## Common APIs
 
 ```cpp
-void SetParam(const Param& param);               // Replace parameters, keeping state
-const Param& GetParam() const;                   // Return current parameters
+void SetParam(const Param& param);                // Replace parameters, keeping state
+const Param& GetParam() const;                    // Return current parameters
 void SetCutoffFrequency(Scalar cutoff_frequency); // Set tau = 1 / (2πf) from cutoff frequency
-void SetAlpha(Scalar alpha, Scalar dt);          // Set tau from alpha in (0, 1) at interval dt
-Scalar GetAlpha(Scalar dt) const;                // Return alpha for sample interval dt
+void SetAlpha(Scalar alpha, Scalar dt);           // Set tau from alpha in (0, 1) at interval dt
+Scalar GetAlpha(Scalar dt) const;                 // Return alpha for sample interval dt
 
-void Reset();                                    // Zero state and clear initialized flag
-const T& Update(const T& x, Scalar dt);          // Advance by one sample
-const T& State() const;                          // Return current state (0 before first Update or after Reset)
-bool IsInitialized() const;                      // Return whether first sample was absorbed
+void Reset();                                     // Zero state and clear initialized flag
+const T& Update(const T& x, Scalar dt);           // Advance by one sample
+const T& State() const;                           // Return current state (0 before first Update or after Reset)
+bool IsInitialized() const;                       // Whether the first Update() has run
 ```
 
 - `SetAlpha(alpha, dt)` computes `tau = dt * (1 - alpha) / alpha`; the same `alpha` at a different sample rate is a different filter.

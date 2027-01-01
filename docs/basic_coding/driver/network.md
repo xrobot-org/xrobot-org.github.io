@@ -24,7 +24,7 @@ char mac_text[LibXR::MACADDR_STRLEN]{};
 mac.ToString(mac_text);
 ```
 
-`IPAddressRaw::FromString()` 与 `MACAddressRaw::FromString()` 负责从字符串读取字段；协议入口如果接收不可信文本，应在调用前校验格式和范围。
+`IPAddressRaw::FromString()` 与 `MACAddressRaw::FromString()` 从字符串解析地址；协议入口接收不可信文本时，调用前应校验格式和范围。
 
 ## NetworkInterface
 
@@ -40,7 +40,7 @@ class NetworkInterface
 };
 ```
 
-接口只描述公共网络状态。启用方式、DHCP、重连和底层设备生命周期由具体后端实现。
+接口只描述公共网络状态；启用方式、DHCP、重连和底层设备生命周期由具体后端实现。
 
 ## WifiClient
 
@@ -65,14 +65,11 @@ virtual WifiError Scan(ScanResult* out_list,
 virtual int GetRSSI() const = 0;
 ```
 
-`Scan()` 将结果写入调用方提供的数组，`out_found` 给出实际条目数。`WifiError` 区分连接超时、认证失败、DHCP 失败、SSID 不存在、配置错误和硬件故障等状态。
+`Scan()` 将结果写入调用方提供的数组，`out_found` 返回实际条目数。`WifiError` 区分连接超时、认证失败、DHCP 失败、SSID 不存在、配置错误和硬件故障等状态。
 
-企业认证与静态 IP 配置通过指针挂到 `Config` 上，在后端使用这些字段期间保留对应配置对象和字符串。
+企业认证与静态 IP 配置通过指针挂到 `Config` 上；后端使用这些字段期间，对应配置对象和字符串需保持有效。
 
 ## 平台后端
 
-- `ESP32WifiClient`（`driver/esp/esp_wifi_client.hpp`）：继承 `WifiClient`，仅在启用以下任一 ESP-IDF 配置宏时参与编译：
-  - `CONFIG_ESP_WIFI_ENABLED`
-  - `CONFIG_ESP_HOST_WIFI_ENABLED`
-  - `CONFIG_ESP_WIFI_REMOTE_ENABLED`
-- ESP-IDF STA 与默认 `netif` 为全局单例，同一进程内应只保留单个活跃 `ESP32WifiClient` 实例；不得在默认 `esp_event` 事件回调内调用其阻塞控制接口（`Enable`、`Disable`、`Connect`、`Disconnect`、`Scan`）。
+- `ESP32WifiClient`（`driver/esp/esp_wifi_client.hpp`）继承 `WifiClient`，在启用 `CONFIG_ESP_WIFI_ENABLED`、`CONFIG_ESP_HOST_WIFI_ENABLED` 或 `CONFIG_ESP_WIFI_REMOTE_ENABLED` 任一宏时参与编译。
+- ESP-IDF STA 与默认 `netif` 为全局单例，同一进程内保留单个活跃 `ESP32WifiClient` 实例，且避免在默认 `esp_event` 事件回调内调用其阻塞控制接口（`Enable`、`Disable`、`Connect`、`Disconnect`、`Scan`）。

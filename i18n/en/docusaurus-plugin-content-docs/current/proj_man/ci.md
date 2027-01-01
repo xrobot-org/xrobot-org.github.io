@@ -6,7 +6,7 @@ sidebar_position: 6
 
 # CI and Firmware Release
 
-The CI of Module repositories and BSPs calls shared workflows of the XRobot repository: Modules use `module-ci.yml`, and BSPs delegate to the shared `bsp-ci.yml` through platform wrappers (`bsp-stm32-ci.yml`, `bsp-mspm0-ci.yml`, `bsp-hpm-ci.yml`), uploading the firmware on a push to `master`, a `v*` tag push or a published Release.
+The CI of Module repositories and BSPs uses shared workflows from the XRobot repository: Modules use `module-ci.yml`; BSPs use `bsp-stm32-ci.yml`, `bsp-mspm0-ci.yml`, or `bsp-hpm-ci.yml` (each calling the shared `bsp-ci.yml`), uploading the firmware on a push to `master`, a `v*` tag push, or a published Release.
 
 ---
 
@@ -42,7 +42,7 @@ In a Linux container the workflow resolves the Module's dependencies, runs `xrob
 | `template-args` | `'[]'` | Template arguments for a class template (JSON list) |
 | `sources` | empty | Further index URLs, one per line; the official indexes win when both list a package |
 | `image` | `ghcr.io/xrobot-org/docker-image-linux:main` | Build container |
-| `apt-packages` | empty | Extra Debian packages (`libgpiod-dev` is no longer installed by default; list it here if needed) |
+| `apt-packages` | empty | Extra Debian packages (for example `libgpiod-dev` for Linux GPIO tests) |
 | `cmake-options` | empty | Extra CMake configure options |
 | `ctest-regex` | empty | When set, build tests and run the matching CTest tests |
 | `ctest-timeout` | `15` | Per-test CTest timeout in seconds |
@@ -53,13 +53,13 @@ With the default `RelWithDebInfo`, the workflow sets the compile options of this
 
 ## BSP CI
 
-BSP CI delegates to the shared workflow `xrobot-org/XRobot/.github/workflows/bsp-ci.yml` through platform wrappers:
+BSP CI uses one of the platform workflows below, each calling the shared `xrobot-org/XRobot/.github/workflows/bsp-ci.yml`:
 
 - `xrobot-org/XRobot/.github/workflows/bsp-stm32-ci.yml@v1` (STM32)
 - `xrobot-org/XRobot/.github/workflows/bsp-mspm0-ci.yml@v1` (TI MSPM0)
 - `xrobot-org/XRobot/.github/workflows/bsp-hpm-ci.yml@v1` (HPMicro HPM)
 
-Because each wrapper delegates via `jobs.bsp`, GitHub status check names include a `bsp /` prefix (for example `build / bsp / check`). A BSP only names its project and the configurations to build:
+Because each platform workflow calls the shared workflow through `jobs.bsp`, GitHub status check names include a `bsp /` prefix (for example `build / bsp / check`). A BSP only names its project and the configurations to build:
 
 ```yaml
 name: build
@@ -81,7 +81,7 @@ jobs:
         full
 ```
 
-The check job and the build jobs install the tools at the versions pinned by `xrobot:` in `Modules/modules.yaml` and `generator:` in `User/libxr_config.yaml`. The check job runs steps 1 to 4; the build jobs (step 5) run in parallel with it; the release job (step 6) runs after the check job and every build job have succeeded; on `schedule` or `workflow_dispatch`, a `libxr-master` compatibility canary job also runs (`continue-on-error: true`):
+The check job and the build jobs install the tools at the versions pinned by `xrobot:` in `Modules/modules.yaml` and `generator:` in `User/libxr_config.yaml`. The check job runs steps 1 to 4; the build jobs (step 5) run in parallel with it; the release job (step 6) runs after the check job and every build job have succeeded; on `schedule` or `workflow_dispatch`, a scheduled compatibility build against LibXR master also runs (`continue-on-error: true`):
 
 1. regenerates the BSP objects (`libxr parse`, `libxr gen`) and checks that `generated-files` (default `User/app_main.cpp`, `User/app_main.h`, `User/libxr_config.yaml`; the STM32 wrapper also includes `User/flash_map.hpp`) match the commit;
 2. checks that no text file is stored with CRLF in the repository (`i/crlf` in `git ls-files --eol`), and otherwise fails with the fix `git add --renormalize .`; see the `.gitattributes` that [`xrobot init`](./README.md#bsp-layout) writes;
@@ -103,7 +103,7 @@ Shared `bsp-ci.yml` inputs and platform wrapper defaults:
 | `presets` | `''` | `release`, `debug` | `release-flash-xip`, `debug-flash-xip`, `debug-ram` | CMake presets, one per line; each needs a configure and build preset of the same name and is built once per entry in `configs` |
 | `release-configs` | `''` | `''` | `''` | Configurations published on a release, one per line, each in `configs`; empty follows the default rules in [Publishing Firmware](#publishing-firmware) |
 | `release-presets` | `''` | `release` | `release-flash-xip` | CMake presets published on a release, one per line, each in `presets`; empty publishes every preset |
-| `canary-preset` | `''` | `''` | `''` | CMake preset for the scheduled `libxr-master` canary; empty uses the first preset or non-preset build |
+| `canary-preset` | `''` | `''` | `''` | CMake preset for the scheduled LibXR master compatibility build; empty uses the first preset or a non-preset build |
 | `image` | `ghcr.io/xrobot-org/docker-image-stm32:main` | `ghcr.io/xrobot-org/docker-image-mspm0:main` | `ghcr.io/xrobot-org/docker-image-hpm:main` | Build container image |
 | Firmware extensions (wrapper constant) | `elf hex bin` | `elf hex bin` | `elf bin` | Firmware output extensions to package and release |
 | Size tool (wrapper constant) | `arm-none-eabi-size` | `arm-none-eabi-size` | `riscv32-unknown-elf-size` | GNU size tool used to inspect the built ELF |

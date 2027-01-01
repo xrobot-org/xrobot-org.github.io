@@ -33,12 +33,12 @@ AsyncRequest operator()(RawData data, Callback<ErrorCode> done = {},
                         bool in_isr = false);
 ```
 
-请求读取 `data.size_` 字节，返回 `AsyncRequest` 回执或可取消句柄：
+请求读取 `data.size_` 字节，返回 `AsyncRequest`：
 
 - 正长度请求只有在队列中完整长度可用时才一次性复制到 `data`，并要求 `data.addr_` 非空。
 - `data.size_ == 0` 时等待队列中至少有一个字节，完成后不消费数据，`data.addr_` 可以为空。
-- 提交被拒绝（未绑定返回 `NOT_SUPPORT`，处理权被占用返回 `BUSY`，请求超过容量返回 `SIZE_ERR`）或已内联完成（`OK`）时，返回惰性回执（`SubmitResult()` 携带对应错误码，`Cancel()` 为空操作）。
-- 数据不足而进入 `PENDING` 时，端口分配非零 28 位代次号并返回可按代次取消的在飞 `AsyncRequest`。
+- 提交被拒绝（未绑定返回 `NOT_SUPPORT`，端口忙返回 `BUSY`，请求长度超过容量返回 `SIZE_ERR`）或当场完成（`OK`）时，`SubmitResult()` 返回对应错误码，此时调用 `Cancel()` 为空操作。
+- 队列字节不足时，请求挂起等待，端口分配非零 28 位代次号并返回可取消的 `AsyncRequest`。
 - 被拒绝的请求不触发 `done`；回调在实际完成或取消的上下文同步执行，可能位于本次调用内。
 - 接收缓冲区和回调目标须在请求完成或取消前保持有效。
 
@@ -91,7 +91,7 @@ ErrorCode operator()(ConstRawData data, Callback<ErrorCode> done = {},
 
 端口在接纳请求时将整段源数据复制进内部字节队列，返回后源缓冲区即可复用：
 
-- 返回准入结果：`OK`、`NOT_SUPPORT`、`BUSY` 或 `FULL`（请求槽或字节空间不足，不部分接纳）。
+- 返回提交结果：`OK`、`NOT_SUPPORT`、`BUSY` 或 `FULL`（请求槽或字节空间不足时不写入部分字节）。
 - `data.size_ == 0` 或 Pipe 入队即完成模式下，完成回调 `done` 在返回前同步触发。
 - 普通后端模式下，写完成的边界是“后端已经接收整个请求”，具体接收位置由后端约定（例如 UART 驱动在数据复制进 DMA 缓冲后完成，此时物理线路可能仍在发送）。
 - 回调目标须在完成回调返回前保持有效。
@@ -224,7 +224,7 @@ auto on_done = LibXR::Callback<LibXR::ErrorCode>::Create(
 
 - 构造时若 `auto_acquire` 为 `true`，则尝试取得端口写入权，失败不报告；可调用 `Acquire()` 检查或重试。`Acquire()` 成功或已持有时返回 `OK`，端口为空返回 `PTR_NULL`，不可写返回 `NOT_SUPPORT`，被占用返回 `BUSY`，请求队列无空位时归还写入权并返回 `FULL`。
 - `Write()` 追加数据并返回结果，空间不足时返回 `FULL` 且保留已有批次。`operator<<` 调用 `Write()` 并返回流引用。
-- `Commit()` 仅返回准入结果，不阻塞等待完成；未持权时为空操作并返回 `OK` 且不触发 `done`；持权空批次释放后以 `in_isr = false` 同步触发 `done(false, ErrorCode::OK)` 并返回 `OK`。
+- `Commit()` 仅返回提交结果，不阻塞等待发送完成；未持权时为空操作并返回 `OK` 且不触发 `done`；持权空批次释放后以 `in_isr = false` 同步触发 `done(false, ErrorCode::OK)` 并返回 `OK`。
 - 已入队批次的完成回调沿用消费方 `GetWriteQueue(in_isr)` 的上下文。
 - 析构时若持有写入权，执行与 `Commit()` 相同的提交或释放动作并丢弃返回值。
 - 仅在线程中使用，同一 `Stream` 的成员调用与析构不得并发或重入。

@@ -19,11 +19,9 @@ $ libxr --version
 libxr 6.0.2
 ```
 
-新建工程可直接安装最新正式版（`1.0.2` / `6.0.2`）。若从已有的 BSP 开始，该 BSP 锁定的工具版本记录在 `Modules/modules.yaml` 的 `xrobot:` 字段中（使用 CodeGenerator 的工程另在 `User/libxr_config.yaml` 的 `generator:` 字段中记录 `libxr` 版本）；核心工具发版后、下游 BSP 尚未完成迁移前，默认分支可能仍锁定上一版（如 `1.0.1` / `6.0.1`），此时应按 BSP 文件中写明的锁定版本安装（例如 `pipx install --force xrobot==<版本>`）。
-
 ## 从已有的 BSP 开始
 
-以 STM32F103RC 的 BSP [bsp_stm32f103](https://github.com/xrobot-org/bsp_stm32f103) 为例。克隆时带上子模块 LibXR，核对 `Modules/modules.yaml`（`xrobot:`）与 `User/libxr_config.yaml`（`generator:`）并确保本地安装版本与该 BSP 锁定的版本一致，再由 `xrobot setup` 拉取 `xrobot.lock` 中锁定的模块，最后用 BSP 自带的 CMake 预设构建：
+以 STM32F103RC 的 BSP [bsp_stm32f103](https://github.com/xrobot-org/bsp_stm32f103) 为例。BSP 使用的工具版本分别写在 `Modules/modules.yaml` 的 `xrobot:` 字段和 `User/libxr_config.yaml` 的 `generator:` 字段中，本地版本与之一致时直接运行 `xrobot setup` 拉取模块并按 CMake 预设构建（若该 BSP 仍固定在旧版本，例如 `1.0.1` / `6.0.1`，先安装对应版本）：
 
 ```bash
 git clone --recursive https://github.com/xrobot-org/bsp_stm32f103.git

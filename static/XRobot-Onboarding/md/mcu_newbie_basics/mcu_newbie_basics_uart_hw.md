@@ -8,7 +8,7 @@
 本节只做“硬件串口 + 简单文本输出”，先不启用 USB CDC、终端和 STDIO::Printf。
 ## 本任务目标
 - 在已有的 LibXR STM32 工程中，把一组硬件串口（例如 USART1）配置完整，并通过 CodeGenerator 生成对应的 STM32UART 对象。
-- 理解一件事：在 LibXR 2.0.2 中，`uart.Read` / `uart.Write` 是异步操作句柄，调用时传入可选的 `Callback<ErrorCode>` 决定完成后如何通知；如果需要在任务上下文里阻塞等待完成，使用 `LibXR::MakeSync` 构造常驻同步包装对象。
+- 理解一件事：在 LibXR 中，`uart.Read` / `uart.Write` 是异步操作句柄，调用时传入可选的 `Callback<ErrorCode>` 决定完成后如何通知；如果需要在任务上下文里等待完成，使用 `LibXR::MakeSync` 构造常驻的同步包装对象。
 - 在 app_main() 中，通过 STM32UART 周期性向 PC 串口工具发送一行简单文本（例如 "Hello from LibXR"），验证串口和 I/O 操作模型的基本用法。
 ## 前置条件
 - 已有一个可以在 VS Code 中正常编译、下载的 LibXR STM32 工程：
@@ -52,13 +52,13 @@
    - RawData 和 ConstRawData 用来把“一段内存的起始地址 + 字节数”打包在一起：
      - RawData 用于可读写数据。
      - ConstRawData 用于只读数据。
-   - 当你准备了一段待发送的数据时，例如：`uint8_t msg[] = "Hello from LibXR\r\n";` 可以构造一个 `ConstRawData data(msg);`。构造函数会自动记录 `msg` 的起始地址和有效长度（不包含结尾的 `\0`）。
+   - 准备好待发送的数据后，例如：`uint8_t msg[] = "Hello from LibXR\r\n";` 可以构造一个 `ConstRawData data(msg);`。构造函数会自动记录 `msg` 的起始地址和有效长度（不包含结尾的 `\0`）。
 4. `Callback<ErrorCode>`：
    - 异步操作完成时调用的完成回调，参数是 `ErrorCode`（例如 `ErrorCode::OK` 或错误码）。
    - 如果只关心“把数据放进发送队列”，可以直接省略该参数（使用默认空回调 `{}`）。
 5. `LibXR::MakeSync`：
-   - 将异步操作句柄（如 `usart1.Write` / `usart1.Read`）包装为**常驻的同步调用对象**，仅在任务上下文串行调用（不可在中断中使用）。
-   - 支持默认无限等待，或传入 `std::chrono::milliseconds` 作为默认超时（拒绝裸整数）；也可以在单次调用时通过 `.WithTimeout(ms, ...)` 覆盖超时时间。
+   - 将异步操作句柄（如 `usart1.Write` / `usart1.Read`）包装为常驻的同步调用对象，只在任务上下文串行调用（不要在中断中使用）。
+   - 默认无限等待，也可传入 `std::chrono::milliseconds` 作为默认超时（只接受 chrono 时长类型，不接受裸整数）；单次调用时可以通过 `.WithTimeout(ms, ...)` 覆盖超时时间。
    - 内部已封装信号量与超时/取消状态机，无需再手动创建信号量。
 6. LibXR::Thread::Sleep：
    - 与前面点灯时使用的一致，用于在主循环中控制节奏。
@@ -83,7 +83,7 @@
      - `auto write_sync = LibXR::MakeSync(usart1.Write, std::chrono::milliseconds(100));`
    - 在主循环中调用 `ErrorCode err = write_sync(data);`：
      - 当前任务会等待本次写操作完成或超时（100 ms），再继续执行后续逻辑。
-     - 注意：`MakeSync` 返回的对象必须常驻（覆盖所有在飞调用及超时后延迟到达的完成通知），且只能在任务上下文串行调用。
+     - 注意：`MakeSync` 返回的对象必须常驻（覆盖所有未完成的调用及超时后到达的完成通知），且只能在任务上下文串行调用。
    - 对比两种方式：
      - 直接调用 `usart1.Write(data)`：只要发送队列未满就立即返回，节奏主要由 Sleep 控制。
      - 使用 `write_sync(data)`：主循环还要等待本次写操作完成或超时，再进入下一轮。

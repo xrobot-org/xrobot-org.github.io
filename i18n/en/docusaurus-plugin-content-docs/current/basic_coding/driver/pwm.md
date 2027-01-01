@@ -6,7 +6,7 @@ sidebar_position: 8
 
 # PWM (Pulse Width Modulation)
 
-`LibXR::PWM` provides a platform-independent PWM control interface for peripherals driven by duty cycle modulation, such as LEDs and motors.
+`LibXR::PWM` defines the common PWM output interface for configuring frequency, duty cycle, and output enable state.
 
 ## Interface Definition
 
@@ -36,15 +36,8 @@ class PWM {
 };
 ```
 
-## Feature Summary
-
-- Abstracts duty cycle modulation and frequency configuration;
-- Defines unified `PWM::Polarity` (`ACTIVE_HIGH` / `ACTIVE_LOW`) shared by `HPMPWM`, `CH32PWM`, and `ESP32PWM`;
-- Suitable for LEDs, motors, buzzers, and similar actuators;
-- Provides enable/disable control for state management and power saving.
-
 ## Notes
 
-- `SetDutyCycle(float value)` accepts values in `0.0` to `1.0`, representing the fraction of one period spent in the active level (`ACTIVE_HIGH` = high level, `ACTIVE_LOW` = low level).
-- `HPMPWM`, `CH32PWM`, and `ESP32PWM` all accept `PWM::Polarity` in their constructors (`HPMPWM` and `ESP32PWM` default to `PWM::Polarity::ACTIVE_HIGH`).
-- `Configuration` currently contains only `frequency`; duty cycle is updated separately via `SetDutyCycle()`.
+- `SetDutyCycle(float value)` accepts values in `0.0` to `1.0`, representing the fraction of one period spent in the active level (`ACTIVE_HIGH` for high level, `ACTIVE_LOW` for low level).
+- `HPMPWM`, `CH32PWM`, and `ESP32PWM` accept `PWM::Polarity` in their constructors (`HPMPWM` and `ESP32PWM` default to `PWM::Polarity::ACTIVE_HIGH`).
+- `Configuration` currently contains only `frequency`; duty cycle is updated separately through `SetDutyCycle()`.
