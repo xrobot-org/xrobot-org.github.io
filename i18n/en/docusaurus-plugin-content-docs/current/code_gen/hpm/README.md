@@ -12,7 +12,7 @@ The CodeGenerator's `libxr hpm setup` command brings an HPM Pinmux Tool project 
 
 ## Project Recognition
 
-The project is a directory with an `app.yaml` at its root and exactly one `.hpmpc` file under `boards/<board>/`. The selected signals come from the `selectPins` of the `.hpmpc` and the pinmux functions that `main` in the root `main.c` calls outside preprocessor conditions; functions present in the `.hpmpc` but never called by `main` do not take part. Every signal is checked, as the macro name of `hpm_iomux.h`, against the layout of the SoC package, and a pad the package does not have, or a signal its pad cannot carry, is warned about.
+The project is a directory with an `app.yaml` at its root and exactly one `.hpmpc` file under `boards/<board>/`. The selected signals come from the `selectPins` of the `.hpmpc` and the pinmux functions that `main` in the root `main.c` calls outside preprocessor conditions; functions present in `.hpmpc` without being called by `main` do not take part. Every signal is checked, as the macro name of `hpm_iomux.h`, against the layout of the SoC package, and a pad the package does not have, or a signal its pad cannot carry, is warned about.
 
 When the gpiom settings assign a pin to a controller other than GPIO0 (`gpioController` other than 1; unset means GPIO0), no object is generated for it, one warning per pin.
 
@@ -124,6 +124,9 @@ using namespace LibXR;
 /* User Code Begin 1 */
 /* User Code End 1 */
 
+// DMA buffers: 64-byte-aligned dma_mgr staging buffer for each I2C.
+alignas(64) static uint8_t i2c3_buf[64];
+
 extern "C" void app_main(void)
 {
   /* User Code Begin 2 */
@@ -141,14 +144,14 @@ extern "C" void app_main(void)
   static HPMGPIO pa10(HPM_GPIO0, GPIO_DI_GPIOA, 10, IRQn_GPIO0_A);
   static HPMGPIO pa3(HPM_GPIO0, GPIO_DI_GPIOA, 3, IRQn_GPIO0_A);
 
-  // I2C: blocking transfers; the DMA-backed background path runs on dma_mgr.
-  static HPMI2C i2c3(HPM_I2C3, clock_i2c3, {100000U});
+  // I2C: async transfers via dma_mgr DMA (with FIFO interrupt fallback).
+  static HPMI2C i2c3(HPM_I2C3, clock_i2c3, i2c3_buf, {100000U});
 
   // PWM on a GPTMR comparator: the SoC has no PWM peripheral, so HPMPWM takes its GPTMR
   // fallback path; the duty comparator is fixed at 0 and SetConfig is called when
   // libxr_config sets a frequency.
   static HPMPWM pwm_gptmr0_ch1(reinterpret_cast<LibXRHpmPwmType*>(HPM_GPTMR0),
-                               clock_gptmr0, 1, 0, HPMPWM::Polarity::NORMAL);
+                               clock_gptmr0, 1, 0, PWM::Polarity::ACTIVE_HIGH);
 
   // Hardware registration
   XR_REGISTER(power_manager, LibXR::PowerManager);
@@ -172,7 +175,7 @@ The pins and clocks are configured by the pinmux functions `main.c` calls, and t
 
 ## Generated Objects and Naming
 
-Objects are generated for the configurations LibXR has drivers for: one object per GPIO pin and one per I2C that selects both SCL and SDA; PWM on a GPTMR is described below. The remaining configurations (UART, SPI, MCAN, ADC, ACMP, USB, an I2C without SCL or SDA, a GPTMR with capture inputs only and so on) are listed under Other in the summary for display only.
+Objects are generated for the configurations LibXR has drivers for: one object per GPIO pin, one per I2C that selects both SCL and SDA, PWM objects on either a native PWM peripheral or a GPTMR comparator, and the optional `USB0` device with its CDC virtual serial ports. The remaining configurations (UART, SPI, MCAN, ADC, ACMP, an I2C without SCL or SDA, a GPTMR with capture inputs only and so on) are listed under Other in the summary for display only.
 
 The output always contains `static HPMPowerManager power_manager;` after `PlatformInit()`; with XRobot it is registered as `PowerManager`, ahead of the other objects. `power_manager` is a reserved name, so a GPIO that uses it makes generation fail. The generated code needs a LibXR that carries `PowerManager`, that is v2.0.1 or newer. The `power reset|shutdown|bootloader` commands are registered by user code through `power_manager.RegisterCommand(ramfs)`; the generator does not emit that call.
 
@@ -181,34 +184,42 @@ The objects are named:
 | Configuration | Object name | Example |
 | --- | --- | --- |
 | GPIO | `p`, the lower-case port letter and the line without leading zeros, renamed in the `GPIO` section | `pa10`, `pa3` (PA03) |
-| I2C | the lower-case peripheral name | `i2c3` |
+| I2C | the lower-case peripheral name (paired with a 64-byte-aligned `<name>_buf`) | `i2c3`, `i2c3_buf` |
+| Native PWM | `pwm_<lower-case instance>_p<output>` (comparators assigned sequentially per instance) | `pwm_pwm0_p0` |
 | PWM on a GPTMR | `pwm_<lower-case instance>_ch<comparator>` | `pwm_gptmr0_ch1` |
+| USB0 CDC virtual serial port | `usb0_cdc`, `usb0_cdc2`, ... (registered as `LibXR::UART`) | `usb0_cdc` |
 
-Every comparator (COMP_n) of a GPTMR gets a PWM object through the GPTMR path of `HPMPWM`; objects are generated only when the SoC has no PWM peripheral, decided from whether the chip's pin data has any PWM signal: HPM5301 has none, HPM5361 has some, and on the latter the GPTMRs are listed under Other for display only. The duty comparator is fixed at 0 and the polarity is `NORMAL`; the objects and their registrations are generated unconditionally, and wrapping them in a preprocessor condition makes XRobot's generator reject the file.
+On a SoC with a native PWM peripheral (such as HPM5361), each `P_<n>` output gets a native `HPMPWM` (using `clock_mot0`, output index `n`, per-instance sequential comparator indices from 0, guarded by `static_assert` against SDK limits), and the GPTMRs on that SoC are listed under Other for display only. On a SoC without one (such as HPM5301), every comparator (`COMP_n`) of a GPTMR gets a fallback `HPMPWM` object with duty comparator fixed at 0. Both paths use `PWM::Polarity::ACTIVE_HIGH`; the objects and their registrations are generated unconditionally, and wrapping them in a preprocessor condition makes XRobot's generator reject the file.
+
+When the Pinmux Tool selects both `USB_DM` and `USB_DP` on `USBPHY` and `USB.usb0.enable` is `true` in `libxr_config.yaml`, the generator enables the `USB0` clock and constructs the `HPMUSB` device object and its CDC virtual serial ports (`usb0_cdc`, `usb0_cdc2`, ...). The HPM5300 USB DCD supports 8 hardware endpoints (EP0..EP7), allowing up to 3 CDC interfaces. When `USB0` is enabled and `terminal_source` is unset on first generation, the terminal defaults to the first CDC interface (`usb0_cdc`).
 
 ---
 
 ## libxr_config.yaml
 
-`User/libxr_config.yaml` stores the settings of code generation. A missing file is created with the defaults; later runs fill in the missing settings and keep the values already present. The `.hpmpc` records pins only, and the speed and frequency come from these settings.
+`User/libxr_config.yaml` stores the settings of code generation. A missing file is created with the defaults; later runs fill in the missing settings and keep the values already present. The `.hpmpc` records pins only, and speeds, buffer sizes, USB settings and frequencies come from these settings.
 
 | Section | Keys and defaults | Notes |
 | --- | --- | --- |
-| `I2C` | `speed: 100000` | the bus speed in Hz, one entry per instance keyed by the lower-case instance name; the value must be 100000, 400000 or 1000000 (the steps the HPM I2C driver supports), anything else stops generation with an error |
+| `I2C` | `speed: 100000`, `buffer_size: 64` | the bus speed (Hz) must be 100000, 400000 or 1000000; `buffer_size` is the 64-byte-aligned DMA staging buffer size and must be a positive multiple of 64 |
 | `PWM` | `frequency` (default null) | one entry per object; null calls no `SetConfig`, a given value must be a positive integer (Hz) |
 | `GPIO` | the key is a pin name, the value is the new name | renames a pin; a null value keeps the default name. The section lists every pin the project read |
+| `USB` | `usb0`: `enable: false`, `high_speed: false`, `tx_buffer_size: 512`, `rx_buffer_size: 512`, `vid: 7504` (0x1D50), `pid: 24985` (0x6199), `bcd: 256` (0x0100), `manufacturer`, `product`, `serial`, `cdc` (default `[{queue_size: 8, tx_fifo_size: 512, rx_fifo_size: 512}]`) | `USB0` is opt-in; up to 3 CDC entries are supported, each accepting an optional `interface` string |
+| `terminal_source` | defaults to `usb0_cdc` when unset and USB0 is enabled | set to `''` or `none` to disable the terminal; an invalid or disabled CDC source prints a warning |
+| `Terminal` | `read_buff_size: 32`, `max_line_size: 32`, `max_arg_number: 5`, `max_history_number: 5` | written when the terminal is enabled, as the `Terminal<...>` template arguments |
 
 A null value takes the default; a number may also be written as a string holding an integer literal (such as `'0x61A80'`). Settings keys match without regard to case, and the spelling already in the file is kept. A new GPIO name must be a valid C++ identifier that is no C++ keyword or reserved identifier and does not collide with an HPM SDK macro, a name of the generated code or another object; every name that breaks this is listed at once and generation fails. When a pin leaves the project, its rename entry is removed if its value is null, and kept with a warning if it holds a name.
 
-The HPM generator creates no UART (the HPM UART driver of LibXR has not been merged yet), so no terminal is generated; a `terminal_source` written in the file prints a warning.
+The HPM generator creates only USB0 CDC virtual serial ports, so the terminal binds to an enabled `usb0_cdc` port.
 
 The following is the `User/libxr_config.yaml` generated on bsp-hpm5301evklite the first time:
 
 ```yaml
-generator: 6.0.1
+generator: 6.0.2
 I2C:
   i2c3:
     speed: 100000
+    buffer_size: 64
 PWM:
   pwm_gptmr0_ch1:
     frequency:

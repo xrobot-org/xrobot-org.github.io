@@ -149,7 +149,7 @@ for (int i = 1; i <= 5; ++i) {
 
 ## 单元测试参考
 
-测试见 LibXR 仓库的 [`test/automatic/middleware/ramfs/ramfs/test_ramfs.cpp`](https://github.com/xrobot-org/libxr/blob/master/test/automatic/middleware/ramfs/ramfs/test_ramfs.cpp)，覆盖：
+测试见 LibXR 仓库的 [`test/middleware/test_ramfs.cpp`](https://github.com/xrobot-org/libxr/blob/master/test/middleware/test_ramfs.cpp)，覆盖：
 
 - 文件数据引用与只读属性
 - 命令执行

@@ -15,6 +15,7 @@ It is recommended to derive the device serial number from the platform-provided 
 - [STM32 USB Implementation](/docs/xrusb/plat_ep_dev/xrusb-plat-dev-stm32)
 - [CH32 USB Implementation](/docs/xrusb/plat_ep_dev/xrusb-plat-dev-ch32)
 - [ESP32 USB Implementation](/docs/xrusb/plat_ep_dev/xrusb-plat-dev-esp)
+- [HPM USB Implementation](/docs/xrusb/plat_ep_dev/xrusb-plat-dev-hpm)
 
 ## Constructing a device object
 
@@ -72,7 +73,8 @@ How each platform maps the declaration list to endpoint numbers:
 | STM32 FSDEV | `STM32USBDeviceDevFs` | Entry i (counting from 0) is EPi. `{in_buf, out_buf, in_size, out_size}` declares both IN and OUT; `{buf, size, is_in}` declares one direction |
 | STM32 OTG | `STM32USBDeviceOtgFS`, `STM32USBDeviceOtgHS` | The OUT list and the IN list are numbered separately from EP0: entry i of the OUT list is EPi OUT, entry i of the IN list is EPi IN |
 | CH32 | `CH32USBDeviceFS`, `CH32USBOtgFS`, `CH32USBOtgHS` | Entry i is EPi; see [CH32 USB Implementation](./ch32_usb.md) for the declaration forms |
-| ESP32-S3 | `ESP32USBDevice` | Entry i is EPi; see [ESP32 USB Implementation](./esp_usb.md) for the declaration forms |
+| ESP32-S2 / S3 | `ESP32USBDevice` | Entry i is EPi; see [ESP32 USB Implementation](./esp_usb.md) for the declaration forms |
+| HPM | `HPMUSBDevice` | The OUT list and the IN list are numbered separately from EP0; see [HPM USB Implementation](./hpm_usb.md) |
 
 In the example above, entry 1 of the declaration list is EP1 IN and OUT and entry 2 is EP2 IN, matching EP1 (data) and EP2 (notification) of `CDCUart`. To add a keyboard `HIDKeyboard` to the same device, the keyboard uses only an IN endpoint, EP3, and the declaration list gains entry 3. Below is hand-written device construction code; the parts identical to the example above are left out:
 

@@ -15,6 +15,17 @@ covers why the mechanism is split into these roles.
 consume it in different ways, and multi-publisher protection is added when needed. Shared memory
 across processes is provided by `LinuxSharedTopic<T>`.
 
+```mermaid
+flowchart LR
+  PUB["Publisher Publish()"] -->|"single publisher"| CAS["Block atomic busy guard"]
+  PUB -->|"multi_publisher"| MTX["Block Mutex guard"]
+  CAS --> LIST["LockFreeList Subscribers"]
+  MTX --> LIST
+  LIST --> S1["SyncSubscriber (Semaphore)"]
+  LIST --> S2["ASyncSubscriber (State Block)"]
+  LIST --> S3["Callback / Server"]
+```
+
 ## The role of `Block`
 
 At the source level, `Block` is the central structure inside `Topic`. It stores the payload type
@@ -40,11 +51,11 @@ container.
 
 ## Why subscribers are split by type
 
-The subscriber types are split into synchronous, asynchronous, queued, and callback variants because
-they represent four genuinely different consumption semantics. `SyncSubscriber` wakes the waiting
+The subscriber types are split into synchronous, asynchronous, and callback variants because
+they represent three genuinely different consumption semantics. `SyncSubscriber` wakes the waiting
 thread when new data arrives; `ASyncSubscriber` arms a wait, the next publish fills its local
-buffer, and the subscriber reads it later; `QueuedSubscriber` writes every publish into a queue; a
-callback subscriber runs its callback at publish time. If all of that were collapsed into one
+buffer, and the subscriber reads it later; a callback subscriber runs its callback at publish time
+(forwarding into an `SPSCQueue` or `SlotPool` when queued history is needed). If all of that were collapsed into one
 subscriber interface, the result would either degenerate into the most conservative common subset
 or push too many branches into runtime.
 
@@ -52,8 +63,7 @@ or push too many branches into runtime.
 
 `Topic` dispatches each publish according to how each subscriber consumes it: all subscribers are
 linked into the `Block`'s `LockFreeList`; synchronous subscribers are woken through a `Semaphore`,
-asynchronous subscribers use their own state block, queued subscribers write into an `SPSCQueue`,
-and callback subscribers run their callback. This fits in-process module handoff, log fan-out, and
+asynchronous subscribers use their own state block, and callback subscribers run their callback. This fits in-process module handoff, log fan-out, and
 state broadcast. Large payloads shared across processes, an explicit queue-full policy, or zero-copy
 shared slots are provided by `LinuxSharedTopic<T>`.
 

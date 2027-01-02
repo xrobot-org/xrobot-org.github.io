@@ -35,7 +35,7 @@ LibXR 的平台相关代码分为两层：系统层目录 `system/<名称>/` 实
 
 带参数的 `PlatformInit()` 把参数写入 `Timer::priority_` 和 `Timer::stack_depth_`，再完成本平台需要的初始化；FreeRTOS、ThreadX 的实现先用 `Timebase::IsReady()` 检查时间基准是否已经构造。各后端的签名和行为见[平台初始化](../basic_coding/system/README.md#平台初始化)。
 
-没有线程的系统层另有两处不同。第一，`CMakeLists.txt` 定义公开宏 `LIBXR_NOT_SUPPORT_MUTI_THREAD=1`，`Timer` 和 `ASync` 据此不创建线程，`Thread::Create()` 在当前上下文直接调用线程函数（见 [Thread](../basic_coding/system/thread.md)）。以下是 `system/none/CMakeLists.txt` 的全文：
+没有线程的系统层另有两处不同。第一，`CMakeLists.txt` 定义公开宏 `LIBXR_NOT_SUPPORT_MUTI_THREAD=1`，`Timer` 据此不创建管理线程，`Thread::Create()` 在当前上下文直接调用线程函数（见 [Thread](../basic_coding/system/thread.md)）。以下是 `system/none/CMakeLists.txt` 的全文：
 
 ```cmake
 file(

@@ -12,6 +12,17 @@ sidebar_position: 1
 
 `Topic` 把同一进程内几种最常见的数据交接方式统一起来：发布者写入，订阅者按需接收，多发布者时再加保护。进程间共享内存由 `LinuxSharedTopic<T>` 提供。
 
+```mermaid
+flowchart LR
+  PUB["发布者 Publish()"] -->|"单发布者"| CAS["Block 原子 busy 状态检查"]
+  PUB -->|"multi_publisher"| MTX["Block Mutex 保护"]
+  CAS --> LIST["LockFreeList 订阅链表"]
+  MTX --> LIST
+  LIST --> S1["SyncSubscriber (Semaphore)"]
+  LIST --> S2["ASyncSubscriber (状态块)"]
+  LIST --> S3["Callback / Server"]
+```
+
 ## `Block` 的角色
 
 `Topic` 的核心结构是 `Block`，里面存放 payload 类型契约、名称 CRC32 键、订阅者链表，以及并发控制状态。它默认针对单发布者优化：没有开启 `multi_publisher` 时，用原子 `busy` 状态检查发布独占，并发发布会触发断言；开启后才改用 `Mutex`。多发布者模式用于线程中的普通 `Publish()`，不能用于 `PublishFromCallback()`。常见的单发布者场景因此不需要加锁。
@@ -28,11 +39,11 @@ sidebar_position: 1
 
 ## 订阅者为什么分类型
 
-订阅者分成同步、异步、队列、回调四种，是因为它们对应四种不同的消费方式。`SyncSubscriber` 在新数据到达时唤醒等待的线程；`ASyncSubscriber` 发起等待后由下一次发布填充本地缓冲区，订阅方稍后查询并取走；`QueuedSubscriber` 把每次发布写入队列；回调订阅在发布时立即执行回调。如果合并成一个统一接口，要么只能取最保守的子集，要么把大量分支判断留到运行期。
+订阅者分成同步、异步、回调三种，是因为它们对应三种不同的消费方式。`SyncSubscriber` 在新数据到达时唤醒等待的线程；`ASyncSubscriber` 发起等待后由下一次发布填充本地缓冲区，订阅方稍后查询并取走；回调订阅在发布时立即执行回调（需要排队缓冲时，由回调按拓扑推入 `SPSCQueue` 或 `SlotPool`）。如果合并成一个统一接口，要么只能取最保守的子集，要么把大量分支判断留到运行期。
 
 ## 分发方式
 
-`Topic` 在发布时按订阅方式分发数据：各类订阅者都挂在 `Block` 的 `LockFreeList` 上，同步订阅用 `Semaphore` 唤醒，异步订阅使用自身的状态块，队列订阅写入 `SPSCQueue`，回调订阅直接执行回调。它适合进程内的模块交接、日志分发和状态广播。进程间共享大 payload、明确的队列满策略或零拷贝共享槽位由 `LinuxSharedTopic<T>` 提供。
+`Topic` 在发布时按订阅方式分发数据：各类订阅者都挂在 `Block` 的 `LockFreeList` 上，同步订阅用 `Semaphore` 唤醒，异步订阅使用自身的状态块，回调订阅直接执行回调。它适合进程内的模块交接、日志分发和状态广播。进程间共享大 payload、明确的队列满策略或零拷贝共享槽位由 `LinuxSharedTopic<T>` 提供。
 
 ## `WaitTopic` 和 domain
 

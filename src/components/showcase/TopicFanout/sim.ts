@@ -5,7 +5,7 @@
      topic.hpp/.cpp      PublishTyped: Lock (CAS busy UNLOCKED -> LOCKED), DispatchSubscribers, Unlock
      publish.cpp         DispatchSubscriber: SYNC     CAS wait_state WAITING -> WAIT_CLAIMED, only then copy + sem.Post()
                                              ASYNC    copy only when state == WAITING, then DATA_READY
-                                             QUEUE    SPSCQueueBase::PushBytes, a full queue loses this publish
+                                             CALLBACK (with SPSCQueue) SPSCQueue::Push, a full queue drops this publish
                                              CALLBACK Run(..., payload_addr): the publisher's own object, no copy
      subscriber/sync.hpp  Wait: CAS WAIT_IDLE -> WAITING (else BUSY); async.hpp Available / GetData / StartWaiting
      spsc_queue_base.hpp  PushBytes / PopBytes, ring of capacity + 1
@@ -34,7 +34,7 @@ export function CopyPayload(dst: Payload, src: Payload): void { dst.seq = src.se
 export const valueOf = (seq: number): number => (Math.imul(seq + 7, 2654435761) >>> 0) & 0xffff;
 
 // ============================================================================ part 1: in-process Topic
-export const ST = { SYNC: 'SYNC', ASYNC: 'ASYNC', QUEUE: 'QUEUE', CALLBACK: 'CALLBACK' } as const;
+export const ST = { SYNC: 'SYNC', ASYNC: 'ASYNC', CALLBACK: 'CALLBACK' } as const;
 export type SuberType = (typeof ST)[keyof typeof ST];
 export const WS = { WAIT_IDLE: 0, WAITING: 1, WAIT_CLAIMED: 2 } as const;
 export const WSN = ['WAIT_IDLE', 'WAITING', 'WAIT_CLAIMED'];
@@ -48,9 +48,8 @@ export type Node = {
   buff_addr?: Payload; wait_state?: number; sem?: number; timestamp?: number;
   // ASYNC (buff_addr, timestamp as above)
   state?: number;
-  // QUEUE
+  // CALLBACK (optional bound SPSCQueue for queuing callbacks)
   queue?: SPSCQueue;
-  // CALLBACK
   fun?: (inIsr: boolean, ts: number, data: Payload) => void;
 };
 export type Lane = 'callback' | 'sync' | 'async' | 'queue';
@@ -109,8 +108,8 @@ export function ASyncSubscriber(topic: Topic): Node {
   const b: Node = { type: ST.ASYNC, id: 'async', buff_addr: makePayload(topic.payload_size), timestamp: 0, state: AS.IDLE, next_: null };
   topic.subers.Add(b); return b;
 }
-export function QueuedSubscriber(topic: Topic, queue: SPSCQueue): Node {
-  const b: Node = { type: ST.QUEUE, id: 'queue', queue, next_: null };
+export function RegisterQueueCallback(topic: Topic, queue: SPSCQueue): Node {
+  const b: Node = { type: ST.CALLBACK, id: 'queue', queue, next_: null };
   topic.subers.Add(b); return b;
 }
 export function RegisterCallback(topic: Topic, fun: Node['fun']): Node {
@@ -151,12 +150,12 @@ export function DispatchSubscriber(block: Node, timestamp: number, payload: Payl
       block.state = AS.DATA_READY;
       return r('copy', payload.bytes);
     }
-    case ST.QUEUE: {
-      const ans = block.queue!.PushBytes(payload);
-      return ans === EC.OK ? r('copy', payload.bytes) : r('drop');
-    }
     case ST.CALLBACK:
     default: {
+      if (block.queue) {
+        const ans = block.queue.PushBytes(payload);
+        return ans === EC.OK ? r('copy', payload.bytes) : r('drop');
+      }
       block.fun?.(from_callback && in_isr, timestamp, payload); // the publisher's object itself
       return r('run');
     }
@@ -207,7 +206,7 @@ export class TopicSim {
     this.original = makePayload(bytes);
     this.received = makePayload(bytes);
     // registration order queue, async, sync, callback: LockFreeList::Add puts each at the head, the walk runs newest first
-    this.nQ = QueuedSubscriber(this.topic, this.q);
+    this.nQ = RegisterQueueCallback(this.topic, this.q);
     this.nA = ASyncSubscriber(this.topic);
     this.nS = SyncSubscriber(this.topic, this.received);
     this.nC = RegisterCallback(this.topic, (_isr, _ts, d) => { this.cbSeen = d.seq; });

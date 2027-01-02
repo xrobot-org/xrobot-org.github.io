@@ -51,7 +51,7 @@ Watchdog:
   feed_interval_ms: 250
 ```
 
-`timeout_ms` and `feed_interval_ms` of each instance under `IWDG` are the timeout and feed interval passed to the constructor, 1000 ms and 250 ms by default; the feed interval must not exceed the timeout.
+`timeout_ms` and `feed_interval_ms` of each instance under `IWDG` are the timeout and feed interval passed to the constructor, 1000 ms and 250 ms by default. `feed_interval_ms` must be strictly shorter than `timeout_ms` (`libxr gen` fails when `feed_ms >= timeout_ms`); when unset on an instance, it inherits `Watchdog.feed_interval_ms`.
 
 The settings under `Watchdog` apply to all IWDG instances:
 

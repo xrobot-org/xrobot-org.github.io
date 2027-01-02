@@ -6,13 +6,18 @@ sidebar_position: 8
 
 # PWM（脉宽调制）
 
-`LibXR::PWM` 提供平台无关的 PWM 信号控制接口，用于控制 LED 亮度、电机速度等占空比调节相关的外设。
+`LibXR::PWM` 定义 PWM 输出的公共接口，用于控制频率、占空比和输出使能。
 
 ## 接口定义
 
 ```cpp
 class PWM {
-public:
+ public:
+  enum class Polarity : uint8_t {
+    ACTIVE_HIGH,  // 高电平有效
+    ACTIVE_LOW    // 低电平有效
+  };
+
   struct Configuration {
     uint32_t frequency;  // PWM 频率（Hz）
   };
@@ -31,14 +36,8 @@ public:
 };
 ```
 
-## 特性总结
-
-- 抽象占空比调节和频率配置；
-- 统一接口适用于 LED、马达、蜂鸣器等控制；
-- 提供启用与禁用接口，适合状态控制与节能管理；
-- 平台需实现具体信号输出逻辑，上层调用保持一致性。
-
 ## 说明
 
-- `SetDutyCycle(float value)` 当前只以注释形式约定“0.0 ~ 1.0”这一常见占空比表达；若某个平台实现需要做钳制、量化或错误返回，具体行为仍由该后端决定。
-- `Configuration` 当前只包含 `frequency` 字段；占空比并不通过 `SetConfig()` 设置，而是单独走 `SetDutyCycle()`。
+- `SetDutyCycle(float value)` 的取值范围为 `0.0 ~ 1.0`，表示单个周期内输出处于有效电平的时间占比（`ACTIVE_HIGH` 为高电平占比，`ACTIVE_LOW` 为低电平占比）。
+- `HPMPWM`、`CH32PWM` 与 `ESP32PWM` 构造时接受 `PWM::Polarity`（`HPMPWM` 与 `ESP32PWM` 默认 `PWM::Polarity::ACTIVE_HIGH`）。
+- `Configuration` 当前只包含 `frequency` 字段，占空比通过 `SetDutyCycle()` 单独设置。

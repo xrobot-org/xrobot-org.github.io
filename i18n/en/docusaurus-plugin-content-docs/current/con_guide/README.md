@@ -15,6 +15,7 @@ Contribution-related conventions are listed below.
 - [Repository and Branch Conventions](./branch.md)
 - [Change Boundaries](./change_boundary.md)
 - [Code Style](./coding_style.md)
+- [LibXR Architecture](./architecture.md)
 - [Python Code Style](./coding_style_python.md)
 - [Testing](./testing.md)
 - [Documentation Style](./doc_style.md)

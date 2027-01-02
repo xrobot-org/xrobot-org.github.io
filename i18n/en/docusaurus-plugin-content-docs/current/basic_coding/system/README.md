@@ -13,7 +13,6 @@ This chapter covers LibXR's common interface for threads, synchronization primit
 - [Thread](./thread.md)
 - [Mutex](./mutex.md)
 - [Semaphore](./semaphore.md)
-- [Async](./async.md)
 - [Timer](./timer.md)
 
 Backends differ in implementation (for example priority inheritance, and polling waits and direct thread calls on threadless backends); see each page for details.

@@ -11,17 +11,13 @@ sidebar_position: 2
 ## 特点
 
 - 接口与平台无关。
-- 容量在构造时确定。`SPSCQueue`、`MPMCQueue`、`Stack` 在构造时分配内部存储；`Queue`、`ObjectPool` 可使用调用方提供的存储，`DoubleBuffer` 只使用调用方提供的存储；`List`、`LockFreeList`、`RBTree` 的节点由调用方持有。构造之后的读写不再分配内存。
-- `Stack`、`List`、`RBTree` 使用互斥锁，不能在中断中使用；`SPSCQueue`、`LockFreeList` 为无锁结构；`MPMCQueue` 支持多生产者多消费者并发访问。
+- 容量在构造时确定。`SPSCQueue`、`SlotPool` 在构造时分配内部存储；`ObjectPool` 可使用内部或调用方提供的存储，`DoubleBuffer` 只使用调用方提供的存储，`LatestSnapshot` 的三个槽随对象内联构造；`LockFreeList`、`RBTree` 的节点由调用方持有。构造之后的读写不再分配内存。
+- `SPSCQueue`、`LatestSnapshot`、`LockFreeList` 为无锁结构；`SlotPool` 支持多生产者多消费者在任务和普通中断中并发访问；`ObjectPool` 支持单写者申请与多读者并发释放；`RBTree` 不带内部锁，跨线程或任务/中断共享时需由调用方在外层同步。
 
 ## 目录
 
-- [Queue（普通 FIFO 队列）](./queue.md)
 - [SPSCQueue（单生产者单消费者无锁队列）](./spsc_queue.md)
-- [MPMCQueue（多生产者多消费者有界队列）](./mpmc_queue.md)
 - [SlotPool（消息槽池）](./slot_pool.md)
-- [Stack（栈）](./stack.md)
-- [List（链表）](./list.md)
 - [LockFreeList（无锁链表）](./lockfree_list.md)
 - [ObjectPool（RAII 对象池）](./object_pool.md)
 - [LatestSnapshot（最新值邮箱）](./latest_snapshot.md)

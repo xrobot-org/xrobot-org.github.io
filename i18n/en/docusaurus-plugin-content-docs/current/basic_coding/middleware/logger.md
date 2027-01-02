@@ -27,7 +27,7 @@ XR_LOG_WARN("Low battery");
 XR_LOG_ERROR("Sensor failure");
 ```
 
-Logs are published to `/xr/log`; when the level value is not greater than `LIBXR_LOG_OUTPUT_LEVEL` and `STDIO::write_` is set, they are also printed to the terminal. On Linux, `STDIO::write_` is created by `PlatformInit()`; on an MCU the application sets it, for example `LibXR::STDIO::write_ = uart.write_port_;` (see the STDIO section of [IO Read/Write Abstraction](../core/core-rw.md)).
+Logs are published to `/xr/log`; when the level value is not greater than `LIBXR_LOG_OUTPUT_LEVEL` and `STDIO::write_` is set, they are also printed to the terminal. On Linux, `STDIO::write_` is created by `PlatformInit()`; on an MCU the application sets it, for example `LibXR::STDIO::write_ = uart.Write.Port();` (see the STDIO section of [IO Read/Write Abstraction](../core/core-rw.md)).
 
 ---
 

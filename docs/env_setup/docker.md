@@ -71,7 +71,9 @@ sidebar_position: 6
 | 仓库 | 镜像 |
 | --- | --- |
 | STM32 BSP（bsp-dev-c、bsp-dev-mc02、BSP-OpenCR-1.0、bsp_stm32f103），经共享工作流 `bsp-stm32-ci.yml` | `docker-image-stm32` |
-| 模块仓库，经共享工作流 `module-ci.yml` | `docker-image-linux` |
+| MSPM0 BSP，经共享工作流 `bsp-mspm0-ci.yml` | `ghcr.io/xrobot-org/docker-image-mspm0:main` |
+| HPM BSP，经共享工作流 `bsp-hpm-ci.yml` | `ghcr.io/xrobot-org/docker-image-hpm:main` |
+| 模块仓库，经共享工作流 `module-ci.yml`（镜像预装 `libgpiod-dev`） | `docker-image-linux` |
 | bsp-linux-autoaim、bsp-webots-autoaim | `docker-image-webots` |
 | CH32V203C8_LibXR_Template、CH32V307_LibXR_Template | `docker-image-ch32-riscv` |
 | HPM5301_LibXR_Template | `docker-image-hpm` |

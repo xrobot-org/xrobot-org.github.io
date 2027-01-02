@@ -71,7 +71,7 @@ const BOOK_ICON =
 function HeroTags(): JSX.Element {
   const [copied, setCopied] = useState(false);
   const copyEmail = () => {
-    void copyTextToClipboard('Cong.Liu_Xiao@outlook.com').then((ok) => {
+    void copyTextToClipboard('contact@xrobot.work').then((ok) => {
       if (!ok) return; // never claim success when every copy strategy failed
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
@@ -84,6 +84,7 @@ function HeroTags(): JSX.Element {
     label: string;
     icon: string;
     href?: string;
+    hint?: string;
     onClick?: () => void;
   }> = [
     {
@@ -110,6 +111,7 @@ function HeroTags(): JSX.Element {
         ? translate({ id: 'home.hero.tag.copied', message: '已复制 ✓' })
         : translate({ id: 'home.hero.tag.email', message: '邮箱' }),
       icon: MAIL_ICON,
+      hint: translate({ id: 'home.hero.tag.emailHint', message: '点击复制邮箱地址' }),
       onClick: () => void copyEmail(),
     },
     {
@@ -164,7 +166,7 @@ function HeroTags(): JSX.Element {
           }
           return (
             <button key={tag.key} role="listitem" type="button" className={styles.heroTag} style={style}
-              onClick={tag.onClick}>
+              title={tag.hint} onClick={tag.onClick}>
               {inner}
             </button>
           );

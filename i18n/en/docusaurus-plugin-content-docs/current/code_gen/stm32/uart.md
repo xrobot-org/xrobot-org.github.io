@@ -41,7 +41,7 @@ USB CDC on OTG FS (an STM32F407 project):
        {usb_otg_fs_ep2_in_buf, 16}},
       USB::DeviceDescriptor::PacketSize0::SIZE_8, 0x1D50, 0x6199, 0x100,
       {&usb_otg_fs_strings}, {{&usb_otg_fs_cdc}},
-      {reinterpret_cast<void*>(UID_BASE), 12});
+      STM32HardwareID().Data());
   usb_otg_fs.Init(false);
   usb_otg_fs.Start(false);
 ```
@@ -64,12 +64,12 @@ USB CDC on an FS device (an STM32F103 project):
                                      {usb_fs_ep2_in_buf, 16, true}},
                                     USB::DeviceDescriptor::PacketSize0::SIZE_8, 0x1D50,
                                     0x6199, 0x100, {&usb_fs_strings}, {{&usb_fs_cdc}},
-                                    {reinterpret_cast<void*>(UID_BASE), 12});
+                                    STM32HardwareID().Data());
   usb_fs.Init(false);
   usb_fs.Start(false);
 ```
 
-`CDCUart` uses EP1 for data and EP2 for notifications; its last three arguments are the CDC receive FIFO, transmit FIFO and queue length. The last argument of the device constructor makes the STM32 unique ID (12 bytes) the USB serial number. See [XRUSB Stack](/docs/xrusb) for the USB device stack.
+`CDCUart` uses EP1 for data and EP2 for notifications; its last three arguments are the CDC receive FIFO, transmit FIFO and queue length. OTG and FSDEV devices include `stm32_usb_otg.hpp` and `stm32_usb_fsdev.hpp` respectively; the last argument of the device constructor uses `STM32HardwareID().Data()` (`stm32_hardware_id.hpp`) to supply the 12-byte STM32 unique ID as the USB serial number. See [XRUSB Stack](/docs/xrusb) for the USB device stack.
 
 ## Terminal Code Examples
 
@@ -77,8 +77,8 @@ The UART named by `terminal_source` becomes the standard input and output, RamFS
 
 ```cpp
   // Terminal on usart1
-  STDIO::read_ = usart1.read_port_;
-  STDIO::write_ = usart1.write_port_;
+  STDIO::read_ = usart1.Read.Port();
+  STDIO::write_ = usart1.Write.Port();
   static RamFS ramfs("XRobot");
   static Terminal<32, 32, 5, 5> terminal(ramfs);
   static auto terminal_task = Timer::CreateTask(terminal.TaskFun, &terminal, 10);

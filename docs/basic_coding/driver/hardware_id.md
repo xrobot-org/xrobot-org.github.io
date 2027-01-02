@@ -1,0 +1,60 @@
+---
+id: hardware_id
+title: 硬件唯一标识
+sidebar_position: 15
+---
+
+# HardwareID（硬件唯一标识）
+
+`HardwareID` 保存芯片或主机的唯一标识（最多 16 字节，存放在对象内部）。
+
+## 接口定义
+
+头文件：`src/driver/hardware_id.hpp`
+
+```cpp
+class HardwareID {
+ public:
+  static constexpr size_t MAX_SIZE = 16U;
+
+  constexpr HardwareID() noexcept = default;
+  explicit HardwareID(ConstRawData raw) noexcept;
+
+  [[nodiscard]] ConstRawData Data() const noexcept;
+  [[nodiscard]] size_t Size() const noexcept;
+  [[nodiscard]] bool Empty() const noexcept;
+
+ protected:
+  void Assign(const void* addr, size_t size) noexcept;
+  void Reset() noexcept;
+};
+```
+
+- 内部缓冲区按 4 字节对齐，构造后只读，可以直接按值拷贝或移动；
+- 传入空指针、零长度或超过 `MAX_SIZE` 的输入时，对象置为空（`Empty() == true`，`Data()` 返回 `{nullptr, 0U}`）；
+- `Data()` 返回的 `ConstRawData` 指向对象内部存储，有效范围与该对象生命周期一致。
+
+## 平台后端
+
+各平台后端继承 `HardwareID`，并提供无参构造（读取当前设备 ID）和 `explicit <Class>(ConstRawData custom_id)` 构造（用于测试或注入）：
+
+| 平台 | 类名 | 头文件 | 数据来源与说明 |
+| --- | --- | --- | --- |
+| STM32 | `STM32HardwareID` | `driver/st/stm32_hardware_id.hpp` | 读取芯片 UID；在 STM32H5/C5/G5（`UID_BASE == 0x08FFF800` 且启用 `ICACHE`）上临时关中断并旁路 `ICACHE`，被 TrustZone `GTZC` 锁定时置为空；在 STM32H7R/S 上已开 D-Cache 且未用 MPU 将 `0x08FFF000–0x08FFFFFF` 设为 Non-cacheable 时也置为空 |
+| CH32 | `CH32HardwareID` | `driver/ch/ch32_hardware_id.hpp` | 在具备 `OB_BASE` 的器件上读取 96-bit `ESIG_UNIID`（`CH32M030` 为 `0x1FFFF3A8`，其余系列为 `0x1FFFF7E8`）；无 `OB_BASE` 时置为空 |
+| ESP32 | `ESP32HardwareID` | `driver/esp/esp_hardware_id.hpp` | 读取 6 字节出厂 eFuse MAC（`ESP_MAC_EFUSE_FACTORY`）；须在 ESP-IDF 基础初始化完成后、非中断上下文中构造 |
+| HPMicro | `HPMHardwareID` | `driver/hpm/hpm_hardware_id.hpp` | 通过 `OTP_TABLE_UUID_OFFSET` 与 `otp_read_from_shadow()` 读取 128-bit OTP UUID |
+| MSPM0 | `MSPM0HardwareID` | `driver/mspm0/mspm0_hardware_id.hpp` | 读取每颗芯片唯一的 4 字节（32-bit）`TRACEID`；在存在 `FLASH_ERR_01` 的系列（如 `MSPM0G151x/G351x/G352x`）上若 `.TrimTable` 未缓存且运行于 `HSCLK` + `FLASHWAIT >= 2`，置为空且保持 `MCLK` 不变 |
+| Linux | `LinuxHardwareID` | `driver/linux/linux_hardware_id.hpp` | 读取 `/etc/machine-id`（缺失或无效时回退 `/var/lib/dbus/machine-id`），按 32 位十六进制校验并解码为 16 字节；全零、`uninitialized` 或格式错误时置为空；另提供静态方法 `ParseMachineIdHex(const char* text, size_t len, uint8_t out[16])` |
+
+## 使用示例
+
+```cpp
+#include "stm32_hardware_id.hpp"
+
+LibXR::STM32HardwareID uid;
+if (!uid.Empty()) {
+  LibXR::ConstRawData view = uid.Data();
+  // 使用 view.addr_ 和 view.size_（最多 16 字节）
+}
+```

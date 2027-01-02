@@ -1,115 +1,205 @@
 ---
 id: core-op
-title: Operation 操作模型
+title: 异步请求与同步包装
 sidebar_position: 11
 ---
 
-# Operation 操作模型
+# 异步请求与同步包装
 
-`operation.hpp` 定义通用的 `Operation<T>` 模板类，描述一次异步操作完成后如何通知调用方，支持回调（CALLBACK）、阻塞（BLOCK）、轮询（POLLING）三种方式。
+LibXR 的异步 I/O 统一通过 `Callback<ErrorCode>` 报告完成结果，并在 `src/core/rw/async_request.hpp` 与 `src/core/rw/make_sync.hpp` 中分别提供异步请求句柄 `AsyncRequest` 和同步等待包装器 `MakeSync`。
 
-其中 `ReadOperation` / `WriteOperation` 是对 `Operation<ErrorCode>` 的别名，用于 I/O 完成时回传 `ErrorCode`。
+## 1. 完成回调模型
 
-## 操作模式
+所有异步读写入口均接收可选的 `Callback<ErrorCode>` 完成回调与 `bool in_isr = false` 上下文标记：
 
-### OperationType
+- 回调函数签名为 `void(bool in_isr, Args..., ErrorCode result)`，由 `Callback<ErrorCode>::Create` 绑定上下文参数后构造。
+- 回调在请求完成或取消时的执行上下文中直接运行，可能位于中断服务程序（ISR）内，也可能在提交调用内直接执行。
+- 提交阶段被拒绝的请求（如 `NOT_SUPPORT`、`BUSY`、`SIZE_ERR`、`FULL`）不触发回调。
+- 回调对象及其绑定的目标对象须在请求完成或取消前保持有效。
+
+## 2. `AsyncRequest` 与辅助类型
+
+`src/core/rw/async_request.hpp` 定义以下公共类型：
+
+### `CancelReason`
 
 ```cpp
-enum class OperationType : uint8_t {
-  CALLBACK,  // 使用回调函数处理完成事件
-  BLOCK,     // 使用信号量阻塞等待
-  POLLING,   // 轮询状态变量
-  NONE       // 不处理完成
+enum class CancelReason : uint8_t
+{
+  ABORTED = 0U,  // 调用方主动取消
+  TIMEOUT = 1U,  // 超时触发取消
 };
 ```
 
-### POLLING 状态枚举
+### `AsyncRequest`
+
+`AsyncRequest` 是按值传递的提交结果与取消句柄，在 ARM32 上占 8 字节（`2 * sizeof(void*)`），满足平凡可拷贝与平凡析构，不在堆上分配内存。
 
 ```cpp
-enum class OperationPollingStatus : uint32_t {
-  READY,
-  RUNNING,
-  DONE,
-  ERROR
+class AsyncRequest
+{
+ public:
+  constexpr AsyncRequest() noexcept = default;
+  explicit constexpr AsyncRequest(ErrorCode terminal_submit_result) noexcept;
+
+  [[nodiscard]] constexpr ErrorCode SubmitResult() const noexcept;
+  [[nodiscard]] constexpr bool Ok() const noexcept;
+
+  void Cancel(CancelReason reason = CancelReason::ABORTED,
+              bool in_isr = false) const noexcept;
+  void Cancel(bool in_isr) const noexcept;
 };
 ```
 
-## 构造方式
+`AsyncRequest` 区分两种公开状态：
+
+| 状态 | 产生条件 | `SubmitResult()` | `Cancel(...)` 行为 |
+| --- | --- | --- | --- |
+| 终态结果 | 默认构造、提交被拒或已在提交调用内完成 | 返回保存的终态 `ErrorCode`（默认 `ErrorCode::EMPTY`） | 空操作 |
+| 待完成请求句柄 | 请求进入后台等待（如 `ReadPort` 数据不足挂起） | 返回 `ErrorCode::OK` | 按代次号向目标对象请求软件取消 |
+
+使用时需注意以下约定：
+
+- `SubmitResult()` 返回 `ErrorCode::OK` 表示请求已被受理（包含当场完成和入队等待两种情况），不能单独用来判断请求是否仍在后台等待。
+- 取消操作按 28 位非零代次号匹配目标请求。请求完成后再用旧句柄调用 `Cancel()` 为空操作；同一目标经过 `2^28 - 1` 次代次推进后才会复用旧代次号，旧句柄不应跨越完整代次周期保留。
+- 调用 `Cancel()` 时，句柄关联的端口或服务对象须保持有效。
+- `Cancel()` 发起的是软件取消请求；硬件 DMA 是否立即停止取决于具体驱动，读端口会在完成或取消交接结束后再向同步等待方返回。
+
+### `OpInputs` 与 `Fixed<Op>`
 
 ```cpp
-// 默认构造：类型为 NONE
-Operation();
+template <class... Args>
+struct OpInputs {};
 
-// 构造阻塞操作
-Operation(Semaphore &sem, uint32_t timeout = UINT32_MAX);
-
-// 构造回调操作（T 为回调参数类型）
-Operation(Callback<T> &cb);
-
-// 构造轮询操作
-Operation(std::atomic<OperationPollingStatus> &status);
+template <class Op>
+struct Fixed : Op
+{
+  explicit constexpr Fixed(Op op) noexcept : Op(op) {}
+  constexpr Fixed(const Fixed&) noexcept = default;
+  Fixed& operator=(const Fixed&) = delete;
+};
 ```
 
-`Operation` 可复制和移动，副本引用同一个回调、信号量或轮询状态。
+- `OpInputs<Args...>` 用于声明操作对象的必选参数列表 `SyncArgs` 与可选参数列表 `SyncOpts`，供 `MakeSync` 推导同步调用签名。
+- `Fixed<Op>` 用于包装设备上的操作成员（如 `UART::Read`、`UART::Write`），禁止赋值覆盖成员，同时允许按值拷贝到 `MakeSync` 等适配器中。
 
-## 状态更新
+## 3. `MakeSync` 同步包装器
 
-```cpp
-template <typename Status>
-void UpdateStatus(bool in_isr, Status&& status);
+`src/core/rw/make_sync.hpp` 将异步操作或端口封装为常驻的同步调用对象，供任务上下文串行调用，其调用签名不接受 `in_isr`。
 
-void MarkAsRunning();
+```mermaid
+flowchart LR
+  A["异步操作 / ReadPort / WritePort"] --> B["MakeSync(...)"]
+  B --> C{"操作类型"}
+  C -->|"可取消操作 / ReadPort"| D["SyncCore (超时后取消并等待交接结束)"]
+  C -->|"有序写 (UARTWriteOp / WritePort)"| E["SyncOrderedCore (超时返回并在后台排空)"]
+  C -->|"自定义同步核心"| F["操作自带同步实现"]
 ```
 
-- `UpdateStatus(...)` 会根据操作类型触发回调、解除阻塞或更新轮询状态：
-  - CALLBACK：调用 `cb.Run(in_isr, status)`，其中 `status` 作为 `T` 类型的完成状态传递给回调。
-  - BLOCK：调用信号量的 `PostFromCallback(in_isr)` 唤醒等待者；最终的 `ErrorCode` 由端口保存，并作为阻塞调用的返回值。
-  - POLLING：以 release 写入，`status == ErrorCode::OK` 时置为 `DONE`，否则置为 `ERROR`，因此适用于完成值为 `ErrorCode` 的 `Operation`。
-- `MarkAsRunning()` 在 POLLING 模式下设置状态为 `RUNNING`。
-- 这两个函数由端口或驱动调用，用户只需构造对应的 `Operation` 并传入。
-- `Operation` 只借用回调、信号量或轮询状态，调用方保证它们在操作结束前有效。
-- 一个信号量同时只服务一个 BLOCK 调用；BLOCK 只能在线程中调用。
-- 回调在完成读写的上下文中同步执行，可能位于 ISR 内；轮询状态读取时使用 `load(std::memory_order_acquire)`。
-
-
-## 示例用法
-
-### 阻塞等待写入完成
+### 工厂函数与类型别名
 
 ```cpp
-Semaphore sem;
-WriteOperation op_block(sem, 100);
-write_port(data, op_block);
+// 绑定操作句柄（如 uart.Read、uart.Write）
+template <class Op>
+[[nodiscard]] auto MakeSync(Op op);
+
+template <class Op>
+[[nodiscard]] auto MakeSync(Op op, std::chrono::milliseconds default_timeout);
+
+// 绑定端口引用（如 pipe.GetReadPort()、pipe.GetWritePort()）
+[[nodiscard]] inline auto MakeSync(ReadPort& port);
+[[nodiscard]] inline auto MakeSync(ReadPort& port,
+                                   std::chrono::milliseconds default_timeout);
+[[nodiscard]] inline auto MakeSync(WritePort& port);
+[[nodiscard]] inline auto MakeSync(WritePort& port,
+                                   std::chrono::milliseconds default_timeout);
+
+// 类型推导别名
+template <class OpOrPort>
+using SyncOf = decltype(MakeSync(std::declval<std::remove_cvref_t<OpOrPort>&>()));
+
+template <class OpOrPort>
+using SyncTimedOf = decltype(MakeSync(std::declval<std::remove_cvref_t<OpOrPort>&>(),
+                                      std::chrono::milliseconds{0}));
+
+template <auto MemberPtr>
+using Sync = SyncOf<typename Detail::MemberValueType<decltype(MemberPtr)>::Type>;
+
+template <auto MemberPtr>
+using SyncTimed =
+    SyncTimedOf<typename Detail::MemberValueType<decltype(MemberPtr)>::Type>;
 ```
 
-### 回调方式读取完成反馈
+- 无超时重载默认无限等待（`UINT32_MAX`，无额外字段开销）；带超时重载只接受 `std::chrono::milliseconds`，编译期拒绝裸整数。
+- 负超时或 `>= UINT32_MAX` 毫秒在提交前返回 `ErrorCode::ARG_ERR`；`0ms` 为有效超时值。
+- `WithTimeout(std::chrono::milliseconds ms, ...)` 仅覆盖单次调用的超时时间，不改动包装器的默认超时。
+- 包装器不可拷贝，也不可移动。
+
+### 超时行为与生命周期约束
+
+`MakeSync` 按操作类别选用对应的同步核心（在信号量为指针句柄的 ARM32 平台上占 16 字节；信号量内嵌 RTOS 控制块时随 `Semaphore` 增大）：
+
+| 同步核心 | 适用对象 | 超时行为 |
+| --- | --- | --- |
+| `SyncCore` | `ReadPort`、`UARTReadOp` 等可取消操作 | 调用 `req.Cancel(CancelReason::TIMEOUT, false)` 并等待完成通知交接结束，返回后底层不再访问调用方缓冲区 |
+| `SyncOrderedCore` | `WritePort`、`UARTWriteOp` 等有序 FIFO 写 | 返回 `ErrorCode::TIMEOUT`；已入队的写请求继续在后台发送，其完成通知由该包装器负责回收 |
+
+使用同步包装器时需遵守以下生命周期约束：
+
+- 同一包装器实例仅在单个任务上下文中串行调用，不可在 ISR 中调用，也不可跨线程并发调用。
+- 只要操作可能超时返回而底层硬件或队列仍在继续处理，包装器就应存放在类成员或 `static` 存储中，使其生命周期覆盖所有未结束的请求及超时后到达的完成回调。若在函数栈上临时创建带超时的写包装器并在超时后立即析构，后续到达的完成回调会访问已销毁的信号量。
+- 仅当包装器的存活期确实覆盖全部已提交请求（例如常驻工作线程入口函数中的无限等待包装器）时，才可将其定义为函数局部变量。
+
+## 4. 使用示例
+
+### 作为类成员保存同步包装器
 
 ```cpp
-auto cb = Callback<ErrorCode>::Create([](bool in_isr, int context, ErrorCode ec) {
-  // 回调处理逻辑
-}, 123);  // 绑定 context 为 123
+class DeviceLink
+{
+ public:
+  explicit DeviceLink(LibXR::UART& uart)
+      : read_sync_(LibXR::MakeSync(uart.Read, std::chrono::milliseconds{100})),
+        write_sync_(LibXR::MakeSync(uart.Write, std::chrono::milliseconds{100}))
+  {
+  }
 
-ReadOperation op_cb(cb);
-read_port(buffer, op_cb);
+  LibXR::ErrorCode SendFrame(LibXR::ConstRawData tx)
+  {
+    return write_sync_(tx);
+  }
+
+  LibXR::ErrorCode RecvFrame(LibXR::RawData rx)
+  {
+    return read_sync_.WithTimeout(std::chrono::milliseconds{50}, rx);
+  }
+
+ private:
+  LibXR::SyncTimed<&LibXR::UART::Read> read_sync_;
+  LibXR::SyncTimed<&LibXR::UART::Write> write_sync_;
+};
 ```
 
-### 轮询方式查询完成状态
+### 异步回调与主动取消
 
 ```cpp
-std::atomic<LibXR::ReadOperation::OperationPollingStatus> status{
-    LibXR::ReadOperation::OperationPollingStatus::READY};
-ReadOperation op_poll(status);
-read_port(buffer, op_poll);
+auto on_read = LibXR::Callback<LibXR::ErrorCode>::Create(
+    [](bool in_isr, int* flag, LibXR::ErrorCode ec)
+    {
+      UNUSED(in_isr);
+      *flag = (ec == LibXR::ErrorCode::OK) ? 1 : -1;
+    },
+    &done_flag);
 
-// 后续通过 status 查询是否完成
-auto now = status.load(std::memory_order_acquire);
-if (now == LibXR::ReadOperation::OperationPollingStatus::DONE) {
-  // 成功完成
-} else if (now == LibXR::ReadOperation::OperationPollingStatus::ERROR) {
-  // 完成但发生错误
+LibXR::AsyncRequest req = uart.Read(buffer, on_read);
+if (req.Ok())
+{
+  // 需要提前结束等待时按代次请求软件取消
+  req.Cancel(LibXR::CancelReason::ABORTED);
 }
 ```
 
-## `AsyncBlockWait`
+## 5. 相关文档
 
-`operation.hpp` 还定义驱动内部使用的 `AsyncBlockWait`，供不经过 `ReadPort` / `WritePort` 的驱动（如部分 SPI、I2C 驱动）实现 `BLOCK` 传输的等待与超时交接，见 [BLOCK 超时与完成交接](../../adv_coding/driver/block_timeout_semantics.md)。
+- 端口读写接口见 [IO 读写抽象](./core-rw.md)。
+- 内部状态机、代次取消编码与超时排空细节见 [IO 完成语义与 Port 状态机](../../adv_coding/core/rw_semantics.md) 和 [超时与完成交接](../../adv_coding/driver/block_timeout_semantics.md)。

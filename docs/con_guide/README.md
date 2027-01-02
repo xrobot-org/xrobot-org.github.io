@@ -15,6 +15,7 @@ sidebar_position: 12
 - [仓库与分支约定](./branch.md)
 - [代码修改边界](./change_boundary.md)
 - [编码规范](./coding_style.md)
+- [LibXR 架构约定](./architecture.md)
 - [Python 编码规范](./coding_style_python.md)
 - [测试规范](./testing.md)
 - [文档规范](./doc_style.md)

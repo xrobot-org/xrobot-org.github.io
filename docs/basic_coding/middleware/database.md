@@ -130,4 +130,4 @@ cfg.Load();
 
 ## 示例测试
 
-测试见 LibXR 仓库的 [`test/automatic/middleware/database/`](https://github.com/xrobot-org/libxr/tree/master/test/automatic/middleware/database)：`database/test_database.cpp` 检查 `Key` 的读写和错误码，`raw_sequential/` 检查多键更新、重新打开和 Flash 故障处理，`raw/` 另外覆盖长度不匹配和损坏恢复。
+测试见 LibXR 仓库的 [`test/middleware/`](https://github.com/xrobot-org/libxr/tree/master/test/middleware)：`test_database.cpp` 检查 `Key` 的读写和错误码，`test_linux_database_sequential.cpp` 检查多键更新、重新打开和 Flash 故障处理，`test_linux_database_raw.cpp` 另外覆盖长度不匹配和损坏恢复。

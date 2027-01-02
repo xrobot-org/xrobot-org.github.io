@@ -49,8 +49,8 @@
         },
         {
           "id": "os_async_basic",
-          "title": "异步任务入门：用 LibXR::ASync 把耗时操作丢到后台跑",
-          "link": "https://xrobot.work/docs/basic_coding/system/async",
+          "title": "后台任务交接：用 Semaphore + Thread 把耗时操作移出中断/回调",
+          "link": "https://xrobot.work/docs/adv_coding/core/adv-coding-core-isr-thread-boundary",
           "estimateMinutes": 20,
           "descMd": "md/os_api_basics/os_async_basic.md"
         }

@@ -6,7 +6,7 @@ module.exports = {
   trailingSlash: false,
   onBrokenLinks: 'throw',
   onDuplicateRoutes: 'warn',
-  favicon: 'img/XRobot.png',
+  favicon: 'img/favicon.svg',
 
   organizationName: 'xrobot-org',
   projectName: 'xrobot-org.github.io',
@@ -95,6 +95,11 @@ module.exports = {
           position: 'left',
         },
         {
+          to: '/bookmarks',
+          label: '书签',
+          position: 'right',
+        },
+        {
           type: 'localeDropdown',
           position: 'right',
         },
@@ -165,6 +170,10 @@ module.exports = {
             {
               label: '未来战队B站频道',
               href: 'https://space.bilibili.com/1309383975',
+            },
+            {
+              label: 'YouTube 频道',
+              href: 'https://www.youtube.com/@xrobot-org',
             }
           ],
         },
@@ -173,7 +182,7 @@ module.exports = {
           items: [
             {
               label: '邮箱',
-              href: 'mailto:Cong.Liu_Xiao@outlook.com',
+              href: 'mailto:contact@xrobot.work',
             },
               {
                 label: 'QQ群',
